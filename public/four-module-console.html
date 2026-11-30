@@ -47,7 +47,8 @@ select,input[type=number],input[type=text]{font:inherit;color:var(--ink);backgro
 .panel-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}
 .params{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
 .params label{display:grid;gap:4px;font-size:12px;color:var(--ink-2)}
-.scen-desc{color:var(--ink-2);font-size:13px;max-width:70ch}
+/* 情境說明的長段文字不顯示（2026-11-30 依使用者要求）；內容仍照常產生，要恢復時拿掉 display:none */
+.scen-desc{display:none;color:var(--ink-2);font-size:13px;max-width:70ch}
 .btn{font:inherit;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:8px;padding:6px 12px;min-height:34px;cursor:pointer}
 .btn:hover{border-color:var(--ink-2)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent,var(--surface))}
@@ -177,7 +178,8 @@ html.in-erp .detail{position:static}
 html.in-erp .tbl-wrap{max-height:520px;overflow:auto}
 html.in-erp table.dt thead th{position:sticky;top:0;background:var(--surface);z-index:1}
 /* 待處理案件 */
-.inbox{display:grid;gap:6px;margin-top:8px}
+/* 一次顯示 5 件，其餘捲動（高度由 fitInbox() 依前 5 件實際高度設定） */
+.inbox{display:grid;gap:6px;margin-top:8px;position:relative;overflow-y:auto;overscroll-behavior:contain;padding:2px 6px 2px 2px}
 .inbox:empty{display:none}
 .case{display:flex;align-items:center;gap:10px;width:100%;text-align:left;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-height:40px;cursor:pointer}
 .case:hover{border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
@@ -1429,11 +1431,22 @@ function renderInbox(){
   if(!HUB){$('inbox-note').textContent='以選布平台帳號登入後，客戶在選布平台送出的樣品申請與 ColorMind 選色會出現在這裡。';box.innerHTML='';return}
   const open=CASES.filter(c=>c.status!=='done'),done=CASES.filter(c=>c.status==='done').slice(0,5);
   $('inbox-note').textContent=CASES_ERR||(open.length?`${open.length} 件待處理・點一件開始處理`:'目前沒有待處理的案件。客戶在選布平台送出樣品申請、或用 ColorMind 選色後，會出現在這裡。');
-  const cur=isCase()?S.case.id:null;
+  const cur=isCase()?S.case.id:null,keep=box.scrollTop;
   box.innerHTML=[...open,...done].map(c=>{const st=CASE_STATUS[c.status]||CASE_STATUS.new;
     return `<button type="button" class="case" data-id="${c.id}" aria-current="${c.id===cur}"><span class="pill" style="--sc:var(${st.c})">${st.t}</span><span class="mono sub">C-${c.id}</span><span class="grow"><strong>${CASE_KIND[c.kind]||esc(c.kind)}</strong>・${esc(custName(c))}<span class="sub">　${esc(caseSummary(c))}</span></span><span class="sub">${esc(fmtWhen(c.created_at))}</span></button>`}).join('');
   box.querySelectorAll('.case').forEach(b=>b.onclick=()=>{const c=CASES.find(x=>x.id===+b.dataset.id);if(c)openCase(c)});
+  fitInbox();box.scrollTop=keep; // 定時重新讀取會重畫清單：保留使用者捲到的位置
 }
+/* 待處理案件一次只露出 INBOX_ROWS 件，其餘用捲軸看；手機上一列會折行，所以依實際高度計算 */
+const INBOX_ROWS=5;
+function fitInbox(){
+  const box=$('inbox');if(!box)return;
+  const rows=box.children;
+  if(rows.length<=INBOX_ROWS){box.style.maxHeight='';return}
+  const last=rows[INBOX_ROWS-1];
+  box.style.maxHeight=(last.offsetTop+last.offsetHeight+2)+'px';
+}
+addEventListener('resize',fitInbox);
 async function loadCases(){
   if(!HUB||SYNC.expired)return;
   try{
