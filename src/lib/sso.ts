@@ -76,12 +76,29 @@ export function clearSsoHash(next = '/'): void {
   window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${safeNext(next)}`)
 }
 
-const FABRIC_ORIGIN = new URL(FABRIC_PORTAL_URL).origin
+/**
+ * 可以當上層頁面（嵌入 Agents協作中心）的選布平台 origin：
+ * FABRIC_PORTAL_URL 的 origin（選布平台掛在本站 /portal 時就是本站），
+ * 加上選布平台自己的網址（PORTAL_ORIGIN，build 時注入）——使用者也可能直接從那個網址打開後台。
+ */
+export const FABRIC_ORIGINS: readonly string[] = [
+  ...new Set([new URL(FABRIC_PORTAL_URL).origin, __PORTAL_DIRECT_ORIGIN__].filter(Boolean)),
+]
+
+export const isFabricOrigin = (origin: string): boolean => FABRIC_ORIGINS.includes(origin)
+
+/**
+ * 送訊息給上層頁面：對每個允許的 origin 各送一次，上層不是那個 origin 時瀏覽器會直接丟掉，
+ * 所以只有真的是選布平台的上層收得到。
+ */
+export function postToFabric(message: unknown): void {
+  for (const origin of FABRIC_ORIGINS) window.parent.postMessage(message, origin)
+}
 
 /**
  * 嵌在選布平台後台（Agents協作中心）時的登入：框架不能轉去選布平台（對方禁止被嵌入），
  * 改由上層頁面代領通行證——送出 state 給上層，等上層把通行證送回來。
- * 只對選布平台的 origin 送、只收上層視窗從那個 origin 送來的訊息。
+ * 只對選布平台的 origin 送、只收上層視窗從那些 origin 送來的訊息。
  */
 export function requestEmbedTicket(timeoutMs = 30_000): Promise<string> {
   if (window.parent === window) return Promise.reject(new Error('不在選布平台的頁面裡，無法自動登入'))
@@ -93,7 +110,7 @@ export function requestEmbedTicket(timeoutMs = 30_000): Promise<string> {
   }
   return new Promise((resolve, reject) => {
     // 上層頁面可能還在載入、還沒開始聽：每秒重送同一個 state，直到收到回覆或逾時（上層對同一 state 只回一次）
-    const ask = () => window.parent.postMessage({ type: 'erp-sso-request', state }, FABRIC_ORIGIN)
+    const ask = () => postToFabric({ type: 'erp-sso-request', state })
     const retry = window.setInterval(ask, 1000)
     const done = () => {
       window.clearInterval(retry)
@@ -105,7 +122,7 @@ export function requestEmbedTicket(timeoutMs = 30_000): Promise<string> {
       reject(new Error('選布平台沒有回應，請重新整理頁面'))
     }, timeoutMs)
     function onMessage(e: MessageEvent) {
-      if (e.origin !== FABRIC_ORIGIN || e.source !== window.parent) return
+      if (!isFabricOrigin(e.origin) || e.source !== window.parent) return
       const data = e.data as { type?: unknown; ticket?: unknown; error?: unknown } | null
       if (data?.type === 'erp-sso-ticket' && typeof data.ticket === 'string') {
         done()
@@ -252,4 +269,13 @@ export async function verifyTicket(ticket: string, now = Date.now()): Promise<Ss
   if (typeof claims.jti !== 'string' || !markJtiUsed(claims.jti, claims.exp)) throw new Error('這張通行證已使用過，請重新登入')
   if (typeof claims.sub !== 'string' || !claims.sub.includes('@')) throw new Error('通行證缺少帳號信箱')
   return claims
+}
+
+/**
+ * 嵌在選布平台後台時按「以選布平台帳號登入」：框架不能轉去選布平台（對方禁止被嵌入，會顯示「拒絕連線」），
+ * 改成重新請上層代領一次通行證。登入流程每次載入只跑一次，所以要重新載入頁面。
+ */
+export function retryEmbedSso(next = '/four-modules'): void {
+  window.location.hash = `#/sso-embed?next=${safeNext(next)}`
+  window.location.reload()
 }

@@ -97,14 +97,26 @@ function localApi(): Plugin {
   }
 }
 
+/** PORTAL_ORIGIN（Vercel 環境變數，本機為 .env 檔）的 origin；未設定或格式不對時為空字串 */
+function portalDirectOrigin(mode: string): string {
+  const raw = process.env.PORTAL_ORIGIN || fileEnv(mode).PORTAL_ORIGIN
+  try {
+    return raw ? new URL(raw).origin : ''
+  } catch {
+    return ''
+  }
+}
+
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   // 相對路徑：GitHub Pages 會把網站掛在 /<repo-name>/ 底下，
   // 用相對路徑就不必把 repo 名稱寫死在設定檔裡，改名或換代管都不用重設。
   base: './',
   define: {
     // 頁面上顯示的版本戳記，讓客戶回饋意見時能對得上是哪一版
     __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
+    // 直接從選布平台網址打開後台時，Agents協作中心也接受它當上層頁面（見 lib/sso.ts 的 FABRIC_ORIGINS）
+    __PORTAL_DIRECT_ORIGIN__: JSON.stringify(portalDirectOrigin(mode)),
   },
   plugins: [react(), localApi()],
   resolve: {
@@ -112,4 +124,4 @@ export default defineConfig({
       '@': path.resolve(import.meta.dirname, './src'),
     },
   },
-})
+}))
