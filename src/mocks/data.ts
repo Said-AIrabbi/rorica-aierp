@@ -224,18 +224,31 @@ export const vendors: Vendor[] = VENDOR_NAMES.map((v, i) => ({
   paymentTerms: faker.helpers.arrayElement(['月結30天', '月結45天', '月結60天']),
 }))
 
-export const accounts: Account[] = ACCOUNT_SEED.map((a, i) => ({
-  id: `ACC-${pad(i + 1)}`,
-  code: a.code,
-  name: a.name,
-  // 展示用密碼，全部相同且為明文比對；畫面上本欄一律以遮蔽形式呈現（見帳號主檔列表）
-  password: DEMO_PASSWORD,
-  // 示範信箱一律使用保留網域 example.com，避免公開的模擬資料指向真實信箱網域
-  mailbox: `${faker.internet.username({ firstName: a.name }).toLowerCase()}@example.com`,
-  phone: faker.phone.number({ style: 'international' }),
-  roles: a.roles,
-  status: '啟用',
-}))
+/**
+ * 與選布平台測試帳號對應的信箱（單一登入依信箱對應 ERP 帳號，見 mocks/session.ts）。
+ * 只換信箱、不換角色：ERP 的權限仍看這裡的角色。網域 said-test.example 是保留的測試網域，不會寄到真實信箱。
+ */
+const SSO_MAILBOX: Partial<Record<string, string>> = {
+  admin: 'said-owner@said-test.example', // 選布平台負責人 → 系統管理員
+  R002: 'said-sales@said-test.example', // 選布平台業務 → 業務
+}
+
+export const accounts: Account[] = ACCOUNT_SEED.map((a, i) => {
+  // 先照原順序產生信箱，再套用對應：少呼叫一次 faker 會讓後面所有模擬資料都跟著變
+  const generated = `${faker.internet.username({ firstName: a.name }).toLowerCase()}@example.com`
+  return {
+    id: `ACC-${pad(i + 1)}`,
+    code: a.code,
+    name: a.name,
+    // 展示用密碼，全部相同且為明文比對；畫面上本欄一律以遮蔽形式呈現（見帳號主檔列表）
+    password: DEMO_PASSWORD,
+    // 示範信箱一律使用保留網域（example.com、*.example），避免公開的模擬資料指向真實信箱網域
+    mailbox: SSO_MAILBOX[a.code] ?? generated,
+    phone: faker.phone.number({ style: 'international' }),
+    roles: a.roles,
+    status: '啟用' as const,
+  }
+})
 
 /**
  * 商品資料主檔：直接建自皇加產品表（見 product-catalog.ts），不再產生虛構品名。
