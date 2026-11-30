@@ -57,6 +57,7 @@ import {
   receiptNoticeItems,
   packingNoticeApprovalState,
   packingNoticeLocks,
+  vendorGreigeCodeOf,
 } from '@/lib/workflow'
 import {
   assertCanAct,
@@ -74,6 +75,7 @@ import {
   type MasterKey,
 } from '@/lib/permissions'
 import { validateDigitalColor } from '@/lib/digital-color'
+import { hasSampleCode } from '@/lib/colors'
 import { getCurrentAccount, requireCurrentAccount } from './session'
 import { markDocumentEventsRead, recordDocumentChanges } from './document-events'
 import type {
@@ -1263,6 +1265,36 @@ export function removeNoticeFromPurchaseOrder(id: string, noticeId: string): Pro
   return delay(updated)
 }
 
+/**
+ * 刪除表2 明細的單一項（2026-11-30 使用者要求）：表1 轉過來的草稿也可以逐項拿掉不訂的品項。
+ *
+ * 規則比照移除整張表1：僅未送簽的草稿；主表1 至少要留一項（單號取自它，見 removeNoticeFromPurchaseOrder）。
+ * 被刪的列回到表1 未下訂的狀態——「已在哪張訂購單」是以明細即時推算，不另存旗標，
+ * 所以之後可用「從其他表1 加入明細」再加回本單或併到別張。
+ */
+export function removePurchaseOrderItem(id: string, itemId: string): Promise<PurchaseOrder> {
+  assertCanAct(getCurrentAccount(), '表2', '編輯草稿')
+  const idx = purchaseOrders.findIndex((p) => p.id === id)
+  if (idx === -1) throw new Error(`訂購單 ${id} 不存在`)
+  const current = purchaseOrders[idx]
+  if (!isOpenPurchaseDraft(current)) throw new Error('僅未送簽的草稿可調整明細')
+  const target = current.items.find((i) => i.id === itemId)
+  if (!target) throw new Error(`本單沒有明細 ${itemId}`)
+  const items = current.items.filter((i) => i.id !== itemId)
+  const noticeOf = (i: PurchaseOrderItem) => purchaseItemNoticeId(current, i)
+  if (noticeOf(target) === current.parentId && !items.some((i) => noticeOf(i) === current.parentId)) {
+    throw new Error(
+      items.length === 0
+        ? '這是本單最後一項明細，不可刪除'
+        : `這是主表1 ${current.parentId} 的最後一項明細，不可刪除（單號取自主表1）`,
+    )
+  }
+  const updated: PurchaseOrder = { ...current, items }
+  updated.embossing = mergedEmbossing(purchaseOrderNoticeIds(updated)) ?? current.embossing
+  purchaseOrders[idx] = updated
+  return delay(updated)
+}
+
 export interface PurchaseOrderDraftCompletionInput {
   type: PurchaseOrder['type']
   hasDyeVendor?: boolean
@@ -1273,6 +1305,8 @@ export interface PurchaseOrderDraftCompletionInput {
   itemUnitPrices: Record<string, number | undefined>
   /** 廠商品名（決策158）：鍵值為表2 明細列 id；未傳的列維持原值 */
   itemVendorProductNames?: Record<string, string | undefined>
+  /** 顏色（2026-11-30 起草稿可手填）：鍵值為表2 明細列 id；未傳或空白的列維持原值（顏色不可清空） */
+  itemColors?: Record<string, string | undefined>
 }
 
 /** 自由文字欄位：只有空白視為沒填 */
@@ -1281,10 +1315,11 @@ function cleanText(value: string | undefined): string | undefined {
   return trimmed ? trimmed : undefined
 }
 
-/** 表2 草稿存檔共用：單價與廠商品名逐列套上，未傳的列維持原值 */
+/** 表2 草稿存檔共用：單價、廠商品名與顏色逐列套上，未傳的列維持原值 */
 function applyPurchaseOrderItemDrafts(items: PurchaseOrderItem[], input: PurchaseOrderDraftCompletionInput) {
   return items.map((item) => ({
     ...item,
+    color: cleanText(input.itemColors?.[item.id]) ?? item.color,
     unitPrice: input.itemUnitPrices[item.id] ?? item.unitPrice,
     vendorProductName:
       input.itemVendorProductNames && item.id in input.itemVendorProductNames
@@ -1308,6 +1343,16 @@ export function completePurchaseOrderDraft(id: string, input: PurchaseOrderDraft
   if (draftApprovalState(current) !== '未送簽') throw new Error('本單已送簽，等待管理層簽核')
   if (!input.vendorId) throw new Error('請先選擇賣方再送簽')
   if (!input.dueDate) throw new Error('請先填寫交期再送簽')
+  const items = applyPurchaseOrderItemDrafts(current.items, input)
+  // 胚布單列印不印皇加品名、只印廠商品名（2026-11-30）：沒填廠商品名，賣方拿到單子不知道是哪一項，送簽時擋下
+  if (input.type === '胚布') {
+    const missing = items.filter((i) => !i.vendorProductName?.trim())
+    if (missing.length > 0) {
+      throw new Error(
+        `胚布單送簽前請填寫每一列的廠商品名（列印只印廠商品名）：${missing.map((i) => `${i.roricaProductName}／${i.color}`).join('、')} 尚未填寫`,
+      )
+    }
+  }
   const updated: PurchaseOrder = {
     ...current,
     type: input.type,
@@ -1316,7 +1361,7 @@ export function completePurchaseOrderDraft(id: string, input: PurchaseOrderDraft
     dyeVendorId: input.type === '胚布' && input.hasDyeVendor ? input.dyeVendorId : undefined,
     dueDate: input.dueDate,
     note: input.note,
-    items: applyPurchaseOrderItemDrafts(current.items, input),
+    items,
     approvalState: '待簽核',
     submittedAt: dayjs().toISOString(),
     submittedByAccountId: account.id,
@@ -1340,6 +1385,8 @@ export function approvePurchaseOrder(id: string): Promise<PurchaseOrder> {
   assertCanAct(account, '表2', '簽核並送出', current.submittedByAccountId)
   if (current.status !== '草稿') throw new Error('本單已經送出，不需要再簽核')
   if (draftApprovalState(current) !== '待簽核') throw new Error('本單尚未送簽，無法簽核')
+  // 表2 改過的顏色要同步回表1（2026-11-30）：先檢查，全部可改才動，避免改一半
+  const colorSync = purchaseOrderColorChanges(current)
   const now = dayjs().toISOString()
   const updated: PurchaseOrder = {
     ...current,
@@ -1350,7 +1397,81 @@ export function approvePurchaseOrder(id: string): Promise<PurchaseOrder> {
     effectiveAt: current.effectiveAt ?? now,
   }
   purchaseOrders[idx] = updated
+  applyPurchaseOrderColorChanges(colorSync)
+  recordPurchaseOrderColors(updated, now)
   return delay(updated)
+}
+
+interface NoticeColorChange {
+  noticeIdx: number
+  itemId: string
+  color: string
+}
+
+/**
+ * 表2 明細顏色與來源表1 明細不同的列（表2 草稿可手填顏色，2026-11-30）。
+ *
+ * 簽核送出時表1 那一列跟著改成表2 的顏色——入庫的布卷顏色與出貨挑布都依表1 明細，不同步會對不起來。
+ * 該列若已預留現貨（預留中）或有待確認的拼接建議，鎖住的是舊顏色的布卷，不能直接改色：擋下並說明。
+ */
+function purchaseOrderColorChanges(order: PurchaseOrder): NoticeColorChange[] {
+  const changes: NoticeColorChange[] = []
+  const blocked: string[] = []
+  for (const item of order.items) {
+    const color = item.color?.trim()
+    if (!color) continue
+    const noticeIdx = packingNotices.findIndex((n) => n.id === purchaseItemNoticeId(order, item))
+    if (noticeIdx === -1) continue
+    const notice = packingNotices[noticeIdx]
+    const sourceId = purchaseOrderItemSourceId(item, notice)
+    const source = notice.items.find((n) => n.id === sourceId)
+    if (!source || source.color === color) continue
+    const locked =
+      stockReservations.some((r) => r.packingNoticeItemId === source.id && r.status === '預留中') ||
+      splicingSuggestions.some((s) => s.packingNoticeItemId === source.id && s.status === '待確認')
+    if (locked) blocked.push(`${notice.id} 的 ${source.roricaProductName}／${source.color}`)
+    else changes.push({ noticeIdx, itemId: source.id, color })
+  }
+  if (blocked.length > 0) {
+    throw new Error(
+      `表2 改了顏色，但表1 這幾列已預留現貨（鎖的是原顏色的布卷），不能跟著改色：${blocked.join('、')}。請先釋放預留，或把表2 的顏色改回原顏色。`,
+    )
+  }
+  return changes
+}
+
+function applyPurchaseOrderColorChanges(changes: NoticeColorChange[]): void {
+  for (const c of changes) {
+    const notice = packingNotices[c.noticeIdx]
+    packingNotices[c.noticeIdx] = {
+      ...notice,
+      items: notice.items.map((i) => (i.id === c.itemId ? { ...i, color: c.color } : i)),
+    }
+  }
+}
+
+/**
+ * 表2 簽核送出時，把明細的顏色記進產品主檔的歷史色號（2026-11-30 使用者要求）。
+ *
+ * 廠商：胚布單有指定染整廠時記染整廠（顏色是在那裡染出來的），其餘記表2 的賣方。
+ * 同色同廠已有紀錄只更新最後使用日——色樣編號是表3／表4 打色確認來的，表2 不覆蓋；
+ * 沒有紀錄則新增一筆，色樣編號留空（表2 不產生色樣編號）。
+ */
+function recordPurchaseOrderColors(order: PurchaseOrder, now: string): void {
+  const vendorId = order.type === '胚布' && order.hasDyeVendor && order.dyeVendorId ? order.dyeVendorId : order.vendorId
+  if (!vendorId) return
+  for (const item of order.items) {
+    const color = item.color?.trim()
+    if (!color) continue
+    const product = resolveProduct(item.productId, item.roricaProductName)
+    const pIdx = product ? products.findIndex((p) => p.id === product.id) : -1
+    if (pIdx === -1) continue
+    const colors = [...products[pIdx].colors]
+    const hIdx = colors.findIndex((c) => c.color === color && c.dyeVendorId === vendorId)
+    if (hIdx === -1) colors.push({ color, dyeVendorId: vendorId, lastUsedAt: now, sampleCode: '' })
+    else colors[hIdx] = { ...colors[hIdx], lastUsedAt: now }
+    products[pIdx] = { ...products[pIdx], colors }
+  }
 }
 
 /** 表2 退回草稿（決策153，規則同表1）：待簽核 → 未送簽，回到生管手上可編輯；原因必填、逐次留存 */
@@ -1576,7 +1697,8 @@ function resolveDyeOrderItemSampleCode(
   dyeVendorId: string,
 ): { sampleCode?: string; lastUsedAt?: string; dyeRequestId?: string } {
   const product = resolveProductForCustomer(productId, roricaProductName, customerId)
-  const historical = product?.colors.find((c) => c.color === color && c.dyeVendorId === dyeVendorId)
+  // 只有有色樣編號的才算歷史色號；表2 手填記下的顏色（沒有色樣編號）當新顏色，照常開表3 打色（2026-11-30）
+  const historical = product?.colors.find((c) => c.color === color && c.dyeVendorId === dyeVendorId && hasSampleCode(c))
   if (historical) return { sampleCode: historical.sampleCode, lastUsedAt: historical.lastUsedAt }
 
   // 完全查無色號：同一張表1、同一產品分支、同一染整廠的待打色顏色併入同一張表3的色號清單，
@@ -1606,7 +1728,8 @@ function resolveDyeOrderItemSampleCode(
     dyeVendorId,
     requestDate: dayjs().toISOString(),
     productId: product?.id ?? roricaProductName,
-    greigeFabricCode: product?.greigeFabricCode,
+    // 胚布編號是廠商的叫法：帶產品主檔登記的這家染整廠編號，沒登記留空（不帶主檔的入庫條碼欄）
+    greigeFabricCode: vendorGreigeCodeOf(product, dyeVendorId),
     colors: buildDyeRequestColors(id, [color]),
     status: '草稿',
   })
@@ -1967,10 +2090,37 @@ export function applyDyeRequestFinishedSpec(id: string): Promise<Product> {
   return delay(updated)
 }
 
+/**
+ * 表3 的胚布編號納入產品主檔（2026-11-30，比照成品規格）：結案後由人工確認，
+ * 寫進主檔「各廠商胚布編號」裡本單染整廠那一筆（沒有就新增）。不自動回寫——草稿裡改的值未必是最後定案。
+ */
+export function applyDyeRequestGreigeCode(id: string): Promise<Product> {
+  assertCanAct(getCurrentAccount(), '表3', '確認色卡')
+  const request = dyeRequests.find((d) => d.id === id)
+  if (!request) throw new Error(`打色通知單 ${id} 不存在`)
+  if (request.status !== '已完成') throw new Error('打色通知單結案（已完成）後才可納入商品主檔')
+  const code = request.greigeFabricCode?.trim()
+  if (!code) throw new Error('本單尚未填寫胚布編號')
+  const idx = products.findIndex((p) => p.id === request.productId)
+  if (idx === -1) throw new Error(`商品 ${request.productId} 不存在`)
+  const list = products[idx].vendorGreigeCodes ?? []
+  const vendorGreigeCodes = list.some((v) => v.vendorId === request.dyeVendorId)
+    ? list.map((v) => (v.vendorId === request.dyeVendorId ? { ...v, code } : v))
+    : [...list, { vendorId: request.dyeVendorId, code }]
+  const updated: Product = { ...products[idx], vendorGreigeCodes }
+  products[idx] = updated
+  return delay(updated)
+}
+
 export interface DyeRequestDraftInput {
   dyeVendorId: string
   requestDate: string
   note?: string
+  /**
+   * 胚布編號（2026-11-30 起草稿可改）：只改這張表3，不回寫產品主檔、不影響入庫條碼；
+   * 同一張表1、同一產品的表4 預設帶這個值（見 dyeOrderGreigeCode）。未傳時維持原值。
+   */
+  greigeFabricCode?: string
 }
 
 /** 表3 草稿階段的單頭手動更新：送出染整廠後即固定，不再開放修改 */
@@ -1985,6 +2135,8 @@ export function updateDyeRequestDraft(id: string, input: DyeRequestDraftInput): 
     dyeVendorId: input.dyeVendorId,
     requestDate: input.requestDate,
     note: input.note?.trim() ? input.note : undefined,
+    greigeFabricCode:
+      input.greigeFabricCode === undefined ? current.greigeFabricCode : input.greigeFabricCode.trim() || undefined,
   }
   dyeRequests[idx] = updated
   return delay(updated)
@@ -2003,7 +2155,8 @@ export function createDyeRequest(input: DyeRequestInput): Promise<DyeRequest> {
     dyeVendorId: input.dyeVendorId,
     requestDate: dayjs().toISOString(),
     productId: product?.id ?? input.productName.trim(),
-    greigeFabricCode: product?.greigeFabricCode,
+    // 胚布編號是廠商的叫法：帶產品主檔登記的這家染整廠編號，沒登記留空（不帶主檔的入庫條碼欄）
+    greigeFabricCode: vendorGreigeCodeOf(product, input.dyeVendorId),
     colors: buildDyeRequestColors(id, input.colors),
     note: input.note,
     status: '草稿',
@@ -2411,6 +2564,11 @@ export interface DyeOrderDraftInput {
   shippingSampleQty?: number
   internalContact?: string
   note?: string
+  /**
+   * 收布編號（＝廠商給的胚布編號，2026-11-30 起草稿可改）：只影響本單。
+   * 空字串＝不另外填，畫面與列印改帶同一張表1、同一產品的表3，或產品主檔這家廠商的編號（見 dyeOrderGreigeCode）；未傳時維持原值。
+   */
+  greigeFabricCode?: string
 }
 
 /** 表4 草稿階段的單頭手動更新：確認正式建單（轉生效）後回復唯讀 */
@@ -2428,6 +2586,8 @@ export function updateDyeOrderDraft(id: string, input: DyeOrderDraftInput): Prom
     shippingSampleQty: input.shippingSampleQty,
     internalContact: input.internalContact?.trim() ? input.internalContact : undefined,
     note: input.note?.trim() ? input.note : undefined,
+    greigeFabricCode:
+      input.greigeFabricCode === undefined ? current.greigeFabricCode : input.greigeFabricCode.trim() || undefined,
   }
   dyeOrders[idx] = updated
   return delay(updated)
@@ -3006,7 +3166,7 @@ function assertValidLoss(lossLength: number): void {
 export function splitFabricLabel(id: string, firstLength: number, lossLength = 0): Promise<FabricLabel[]> {
   assertCanAct(getCurrentAccount(), '表7', '分割布卷')
   const idx = fabricLabels.findIndex((l) => l.id === id)
-  if (idx === -1) throw new Error(`布卷條碼標籤 ${id} 不存在`)
+  if (idx === -1) throw new Error(`入庫條碼標籤 ${id} 不存在`)
   const original = fabricLabels[idx]
   if (original.status !== '在庫') throw new Error('僅「在庫」狀態的布卷可以分割')
   // 預留中的布卷（決策170）：預留記的是這個條碼，分割後原條碼終止，預留就指向不存在的捲
@@ -3079,7 +3239,7 @@ export function mergeFabricLabels(ids: string[], lossLength = 0): Promise<Fabric
   if (unique.length < 2) throw new Error('至少要選兩捲才能合併')
   const sources = unique.map((id) => {
     const label = fabricLabels.find((l) => l.id === id)
-    if (!label) throw new Error(`布卷條碼標籤 ${id} 不存在`)
+    if (!label) throw new Error(`入庫條碼標籤 ${id} 不存在`)
     return label
   })
   const [first] = sources
@@ -3148,7 +3308,7 @@ export function mergeFabricLabels(ids: string[], lossLength = 0): Promise<Fabric
 export function markFabricLabelDefective(id: string, note: string): Promise<FabricLabel> {
   assertCanAct(getCurrentAccount(), '表7', '標記瑕疵')
   const idx = fabricLabels.findIndex((l) => l.id === id)
-  if (idx === -1) throw new Error(`布卷條碼標籤 ${id} 不存在`)
+  if (idx === -1) throw new Error(`入庫條碼標籤 ${id} 不存在`)
   const current = fabricLabels[idx]
   if (current.status === '瑕疵／報廢') throw new Error('此布卷已標記為瑕疵／報廢')
   if (current.status === '已完成' || current.status === '已終止') {
@@ -3686,7 +3846,7 @@ export function updateShippingOrderRollCodes(id: string, rollCodesByItem: string
   if (dup.length > 0) throw new Error(`布卷 ${[...new Set(dup)].join('、')} 重複填在多列明細`)
   all.forEach((code) => {
     const label = fabricLabels.find((l) => l.rollCode === code)
-    if (!label) throw new Error(`查無布卷條碼 ${code}`)
+    if (!label) throw new Error(`查無入庫條碼 ${code}`)
     if (label.status === '已完成' || label.status === '已終止' || label.status === '瑕疵／報廢') {
       throw new Error(`布卷 ${code} 狀態為「${label.status}」，不可出貨`)
     }
@@ -3941,7 +4101,10 @@ export interface ProductInput {
   customerId: string
   categoryCode: Product['categoryCode']
 
+  /** 入庫條碼（原稱胚布編號；條碼前段，見 Product.greigeFabricCode） */
   greigeFabricCode?: string
+  /** 各廠商胚布編號（2026-11-30）：未傳時維持原值；空白列存檔時拿掉 */
+  vendorGreigeCodes?: Product['vendorGreigeCodes']
   material: string
   greigeSpec: string
   finishedSpec: string
@@ -3976,9 +4139,24 @@ export function updateProduct(id: string, input: ProductInput): Promise<Product>
     costPrice: canSeeFieldGroup(account, '進價') ? input.costPrice : products[idx].costPrice,
     // 米重為唯讀衍生欄位，一律由碼重重新換算，不接受畫面傳入值
     weightMY: Number(yardWeightToMeterWeight(input.weightGY).toFixed(2)),
+    vendorGreigeCodes:
+      input.vendorGreigeCodes === undefined
+        ? products[idx].vendorGreigeCodes
+        : cleanVendorGreigeCodes(input.vendorGreigeCodes),
   }
   products[idx] = updated
   return delay(updated)
+}
+
+/** 各廠商胚布編號：去掉沒選廠商或沒填編號的列；同一廠商只能一筆 */
+function cleanVendorGreigeCodes(list: NonNullable<Product['vendorGreigeCodes']>): Product['vendorGreigeCodes'] {
+  const rows = list.map((v) => ({ vendorId: v.vendorId, code: v.code.trim() })).filter((v) => v.vendorId && v.code)
+  const seen = new Set<string>()
+  for (const r of rows) {
+    if (seen.has(r.vendorId)) throw new Error('各廠商胚布編號：同一家廠商只能登記一筆')
+    seen.add(r.vendorId)
+  }
+  return rows.length > 0 ? rows : undefined
 }
 
 // ---------- 表5 二次加工單 ----------
@@ -4174,7 +4352,11 @@ export function updateVendor(id: string, input: VendorInput): Promise<Vendor> {
     vendors[idx].contacts,
     '廠商聯絡資訊',
   )
-  const updated: Vendor = { ...vendors[idx], ...input, taxId, contacts }
+  // 收貨地址、銀行帳戶同屬廠商聯絡資訊：看不到的人送回來沒有這兩欄，沿用原值
+  const hidden = !canSeeFieldGroup(getCurrentAccount(), '廠商聯絡資訊')
+  const shippingAddress = hidden ? vendors[idx].shippingAddress : input.shippingAddress
+  const bankAccount = hidden ? vendors[idx].bankAccount : input.bankAccount
+  const updated: Vendor = { ...vendors[idx], ...input, taxId, shippingAddress, bankAccount, contacts }
   vendors[idx] = updated
   return delay(updated)
 }
@@ -4547,7 +4729,7 @@ export function reviewReturnedRoll(
   if (verdict === '良品') {
     if (returned.rollCode) {
       const labelIdx = fabricLabels.findIndex((l) => l.rollCode === returned.rollCode)
-      if (labelIdx === -1) throw new Error(`布卷條碼 ${returned.rollCode} 不存在`)
+      if (labelIdx === -1) throw new Error(`入庫條碼 ${returned.rollCode} 不存在`)
       const label = fabricLabels[labelIdx]
       if (label.status === '瑕疵／報廢') throw new Error('已標記為瑕疵／報廢的布卷不可復活')
       if (label.status === '已終止') throw new Error('已分割終止的布卷不可復活，請改以遺失條碼方式新建')
@@ -4848,6 +5030,7 @@ export function createProduct(input: ProductInput): Promise<Product> {
     // 歷史色號由表3／表4 實際使用時累積，新建商品一律從空的色卡開始
     colors: [],
     weightMY: Number(yardWeightToMeterWeight(input.weightGY).toFixed(2)),
+    vendorGreigeCodes: input.vendorGreigeCodes ? cleanVendorGreigeCodes(input.vendorGreigeCodes) : undefined,
   }
   products.unshift(product)
   return delay(product)

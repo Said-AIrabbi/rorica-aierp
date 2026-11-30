@@ -16,6 +16,7 @@ export function ContactsEditor({
   onChange,
   hint,
   showPrivate,
+  withAddressAndBank = true,
 }: {
   contacts: CustomerContact[]
   onChange: (next: CustomerContact[]) => void
@@ -26,6 +27,11 @@ export function ContactsEditor({
    * 看不到時只留姓名與職稱——資料本來就沒傳到前端，給空白輸入框會讓人以為是沒填；存檔時由資料層補回原值。
    */
   showPrivate: boolean
+  /**
+   * 是否逐組填寫收貨地址與銀行帳戶。客戶主檔逐組填（不同採購單位可能不同）；
+   * 廠商主檔改在「廠商資料」區塊填一組（2026-11-30），傳 false。
+   */
+  withAddressAndBank?: boolean
 }) {
   // 既有資料可能還沒有聯絡資訊（表1 建單時自動建檔的客戶），畫面一律至少呈現一列供填寫
   const contacts = value.length > 0 ? value : [EMPTY_CONTACT]
@@ -47,7 +53,7 @@ export function ContactsEditor({
         </p>
         {!showPrivate && (
           <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
-            你的帳號沒有檢視 E-MAIL、電話、手機、收貨地址、銀行帳戶的權限，這些欄位不顯示；存檔時原有內容會保留。
+            你的帳號沒有檢視 E-MAIL、電話、手機{withAddressAndBank ? '、收貨地址、銀行帳戶' : ''}的權限，這些欄位不顯示；存檔時原有內容會保留。
           </p>
         )}
         {contacts.map((contact, index) => (
@@ -109,6 +115,8 @@ export function ContactsEditor({
                       placeholder="非必填"
                     />
                   </div>
+                  {withAddressAndBank && (
+                  <>
                   <div className="space-y-1 sm:col-span-2 lg:col-span-3">
                     <Label className="text-xs">收貨地址</Label>
                     <Input
@@ -125,6 +133,8 @@ export function ContactsEditor({
                       placeholder="非必填，如「第一銀行 圓山分行 123-45678901 皇加布業」"
                     />
                   </div>
+                  </>
+                  )}
                 </>
               )}
             </div>

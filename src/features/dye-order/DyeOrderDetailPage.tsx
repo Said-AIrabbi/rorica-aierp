@@ -40,6 +40,7 @@ import {
   colorRatioText,
   draftApprovalState,
   dyeItemNoticeId,
+  dyeOrderGreigeCode,
   dyeOrderNoticeIds,
   rollYardUpperLimit,
   inDyeQtyFromShrinkage,
@@ -54,6 +55,9 @@ export function DyeOrderDetailPage() {
   const { data = [] } = useQuery({ queryKey: ['dyeOrders'], queryFn: api.dyeOrders })
   const { data: packingNotices = [] } = useQuery({ queryKey: ['packingNotices'], queryFn: api.packingNotices })
   const { data: vendors = [] } = useQuery({ queryKey: ['vendors'], queryFn: api.vendors })
+  // 胚布編號（2026-11-30）預設帶同一張表1、同一產品的表3，沒有表3 再帶產品主檔登記的這家染整廠編號
+  const { data: dyeRequests = [] } = useQuery({ queryKey: ['dyeRequests'], queryFn: api.dyeRequests })
+  const { data: products = [] } = useQuery({ queryKey: ['products'], queryFn: api.products })
   const [addOpen, setAddOpen] = useState(false)
 
   /** 合併投染（決策163）：被移空的草稿會刪除，提示使用者是哪幾張 */
@@ -104,6 +108,8 @@ export function DyeOrderDetailPage() {
     shippingSampleQty: '',
     internalContact: '',
     note: '',
+    /** 收布編號（＝廠商給的胚布編號）：空白＝不另外填，帶表3／主檔的預設值 */
+    greigeFabricCode: '',
   })
 
   useEffect(() => {
@@ -135,6 +141,7 @@ export function DyeOrderDetailPage() {
         shippingSampleQty: order.shippingSampleQty != null ? String(order.shippingSampleQty) : '',
         internalContact: order.internalContact ?? '',
         note: order.note ?? '',
+        greigeFabricCode: order.greigeFabricCode ?? '',
       })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -148,6 +155,7 @@ export function DyeOrderDetailPage() {
         shippingSampleQty: headDraft.shippingSampleQty.trim() === '' ? undefined : Number(headDraft.shippingSampleQty),
         internalContact: headDraft.internalContact,
         note: headDraft.note,
+        greigeFabricCode: headDraft.greigeFabricCode,
       }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['dyeOrders'] })
@@ -323,6 +331,7 @@ export function DyeOrderDetailPage() {
   const approveBlocked = permissions.blockedReason('表4', '簽核並送出', order.submittedByAccountId)
   // 送簽後草稿唯讀：要改得先請管理層退回
   const draftOpen = order.status === '草稿' && approvalState === '未送簽'
+  const greige = dyeOrderGreigeCode(order, dyeRequests, products)
   const canClose = permissions.can('表4', '結案')
   const canWithdraw = permissions.can('表4', '撤回草稿')
   const sampleCodeEditable = order.status !== '已完成' && canEditDraft
@@ -384,7 +393,7 @@ export function DyeOrderDetailPage() {
         actions={
           <>
             <StatusBadge status={order.status} className="text-sm" />
-            <PrintActions outboundDoc="表4 染整單" sheets={[{ key: 'doc', label: '列印染單', sheet: <DyeOrderPrint order={order} /> }]} />
+            <PrintActions outboundDoc="表4 染整單" sheets={[{ key: 'doc', label: '列印染單', sheet: <DyeOrderPrint order={order} greigeCode={greige.value} /> }]} />
             {order.status === '生效' && !order.greigeArrivedAt && canWithdraw && (
               <WithdrawDraftButton
                 pending={withdrawMutation.isPending}
@@ -503,6 +512,15 @@ export function DyeOrderDetailPage() {
                   min="0"
                   value={headDraft.shippingSampleQty}
                   onChange={(e) => setHeadDraft((d) => ({ ...d, shippingSampleQty: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                {/* 收布編號＝廠商給的胚布編號（2026-11-30）：空白時帶同一張表1、同一產品的表3，沒有表3 帶產品主檔這家廠商的編號 */}
+                <Label className="text-xs">收布編號（廠商給的胚布編號）</Label>
+                <Input
+                  value={headDraft.greigeFabricCode}
+                  placeholder={greige.defaultValue ? `空白＝帶 ${greige.defaultValue}` : '表3／主檔都沒有，請手填'}
+                  onChange={(e) => setHeadDraft((d) => ({ ...d, greigeFabricCode: e.target.value }))}
                 />
               </div>
               <div className="space-y-1.5">
@@ -828,7 +846,21 @@ export function DyeOrderDetailPage() {
         </CardHeader>
         <CardContent>
           <DetailGrid>
-            <DetailField label="收布編號" value={order.greigeFabricCode} />
+            {/* 收布編號＝廠商給的胚布編號（2026-11-30）：本單有填用本單的，否則帶表3／產品主檔，並標出來源 */}
+            <DetailField
+              label="收布編號"
+              value={
+                greige.value
+                  ? `${greige.value}${
+                      greige.source === 'dye-request'
+                        ? `（帶自 ${greige.dyeRequestId}）`
+                        : greige.source === 'product'
+                          ? '（帶自產品主檔）'
+                          : ''
+                    }`
+                  : '-'
+              }
+            />
             <DetailField label="成品數量" value={`${formatNumber(totals.finishedQty, 0)} ${order.unit}`} />
             <DetailField
               label="出貨檢樣"

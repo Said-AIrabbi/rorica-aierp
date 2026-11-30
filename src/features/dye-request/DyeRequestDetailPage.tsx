@@ -13,11 +13,13 @@ import { DigitalColorEditor } from '@/components/shared/DigitalColorEditor'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { api } from '@/mocks/api'
 import { getProduct, getVendor, primaryContactName, vendorDisplayName } from '@/mocks/data'
 import {
   applyDyeRequestFinishedSpec,
+  applyDyeRequestGreigeCode,
   sendDyeRequest,
   submitDyeRequestColorSample,
   updateDyeRequestColors,
@@ -29,6 +31,7 @@ import {
 } from '@/mocks/mutations'
 import { formatDate } from '@/lib/dates'
 import { useCurrentAccount } from '@/lib/current-account-context'
+import { vendorGreigeCodeOf } from '@/lib/workflow'
 import type { DigitalColor } from '@/types'
 import { ReadOnlyNotice } from '@/components/shared/ReadOnlyNotice'
 
@@ -43,8 +46,8 @@ export function DyeRequestDetailPage() {
   const [rejectReason, setRejectReason] = useState('')
   // 成品規格草稿：改動只留在本地，按「儲存成品規格」才寫入（未儲存則維持原狀）
   const [specDraft, setSpecDraft] = useState<string | undefined>(undefined)
-  /** 單頭草稿：染整廠／委託日／備註，僅草稿狀態可改 */
-  const [headDraft, setHeadDraft] = useState({ dyeVendorId: '', requestDate: '', note: '' })
+  /** 單頭草稿：染整廠／委託日／備註／胚布編號，僅草稿狀態可改 */
+  const [headDraft, setHeadDraft] = useState({ dyeVendorId: '', requestDate: '', note: '', greigeFabricCode: '' })
   // 色號清單為可編輯草稿：染整廠回覆後由生管補填色樣編號，或因重新覆色追加新列
   const [colorDraft, setColorDraft] = useState<DyeRequestColorInput[]>([])
 
@@ -61,6 +64,7 @@ export function DyeRequestDetailPage() {
         dyeVendorId: request.dyeVendorId,
         requestDate: request.requestDate.slice(0, 10),
         note: request.note ?? '',
+        greigeFabricCode: request.greigeFabricCode ?? '',
       })
       setSpecDraft(undefined)
     }
@@ -115,6 +119,16 @@ export function DyeRequestDetailPage() {
     onSuccess: async (product) => {
       await queryClient.invalidateQueries({ queryKey: ['products'] })
       toast.success(`已納入商品主檔 ${product.productName}-${product.sortNo} 的成品規格`)
+    },
+    onError: (error: Error) => toast.error(error.message),
+  })
+
+  /** 胚布編號納入產品主檔（比照成品規格）：寫進主檔「各廠商胚布編號」裡本單染整廠那一筆 */
+  const applyGreigeMutation = useMutation({
+    mutationFn: () => applyDyeRequestGreigeCode(id!),
+    onSuccess: async (product) => {
+      await queryClient.invalidateQueries({ queryKey: ['products'] })
+      toast.success(`已納入商品主檔 ${product.productName}-${product.sortNo} 的各廠商胚布編號`)
     },
     onError: (error: Error) => toast.error(error.message),
   })
@@ -230,14 +244,63 @@ export function DyeRequestDetailPage() {
           <DetailGrid>
             <DetailField label="買方" value={request.buyer} />
             <DetailField label="皇加品名" value={product?.productName ?? request.productId} />
-            <DetailField label="胚布編號" value={request.greigeFabricCode} />
+            {/*
+              胚布編號（2026-11-30）：廠商的叫法，同一皇加品名每家廠商不同。建單時依染整廠自產品主檔「各廠商胚布編號」帶出，
+              沒登記則留空；草稿可改，只改本單；結案後可人工納入產品主檔（比照成品規格）。
+            */}
+            {headEditable ? (
+              <div className="space-y-1">
+                <Label className="text-xs text-muted-foreground">胚布編號（廠商的編號）</Label>
+                <Input
+                  value={headDraft.greigeFabricCode}
+                  placeholder={
+                    vendorGreigeCodeOf(product, headDraft.dyeVendorId)
+                      ? `主檔：${vendorGreigeCodeOf(product, headDraft.dyeVendorId)}`
+                      : '主檔未登記此廠商的胚布編號，請手填'
+                  }
+                  onChange={(e) => setHeadDraft((d) => ({ ...d, greigeFabricCode: e.target.value }))}
+                />
+              </div>
+            ) : (
+              <div className="space-y-1">
+                <DetailField label="胚布編號（廠商的編號）" value={request.greigeFabricCode || '-'} />
+                {request.status === '已完成' && canConfirm && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!request.greigeFabricCode || applyGreigeMutation.isPending}
+                      onClick={() => applyGreigeMutation.mutate()}
+                    >
+                      納入商品主檔胚布編號
+                    </Button>
+                    <span className="text-xs text-muted-foreground">
+                      主檔現值：{vendorGreigeCodeOf(product, request.dyeVendorId) || '-'}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
             {headEditable ? (
               <div className="space-y-1">
                 <Label className="text-xs text-muted-foreground">染整廠</Label>
                 <select
                   className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
                   value={headDraft.dyeVendorId}
-                  onChange={(e) => setHeadDraft((d) => ({ ...d, dyeVendorId: e.target.value }))}
+                  onChange={(e) =>
+                    setHeadDraft((d) => {
+                      // 換染整廠時，胚布編號若還是上一家的主檔值（或空白），改帶新一家的主檔值；手動改過的不動
+                      const prevAuto = vendorGreigeCodeOf(product, d.dyeVendorId) ?? ''
+                      const untouched = d.greigeFabricCode.trim() === '' || d.greigeFabricCode.trim() === prevAuto
+                      return {
+                        ...d,
+                        dyeVendorId: e.target.value,
+                        greigeFabricCode: untouched
+                          ? (vendorGreigeCodeOf(product, e.target.value) ?? '')
+                          : d.greigeFabricCode,
+                      }
+                    })
+                  }
                 >
                   {vendors
                     .filter((v) => v.types.includes('染整廠'))
@@ -268,7 +331,9 @@ export function DyeRequestDetailPage() {
             {headEditable ? (
               <div className="space-y-1 sm:col-span-2">
                 <Label className="text-xs text-muted-foreground">備註</Label>
-                <Input
+                {/* 多行：列印時依輸入的換行顯示（2026-11-30） */}
+                <Textarea
+                  rows={3}
                   value={headDraft.note}
                   placeholder="例：色號太久重新覆色"
                   onChange={(e) => setHeadDraft((d) => ({ ...d, note: e.target.value }))}

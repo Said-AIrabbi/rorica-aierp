@@ -143,7 +143,7 @@ export function FabricLabelDetailPage() {
   if (!label) {
     return (
       <div className="text-sm text-muted-foreground">
-        找不到條碼 {id} 的布卷條碼標籤。
+        找不到條碼 {id} 的入庫條碼標籤。
         <button className="ml-2 text-brand underline" onClick={() => navigate('/fabric-label')}>
           返回列表
         </button>
@@ -527,7 +527,7 @@ export function FabricLabelDetailPage() {
           </CardHeader>
           <CardContent>
             <DetailGrid>
-              <DetailField label="布卷條碼" value={label.rollCode} />
+              <DetailField label="入庫條碼" value={label.rollCode} />
               <DetailField label="皇加品名" value={`${label.productName}${productBranchSuffix(label.productId)}`} />
               <DetailField label="成分" value={label.composition ?? '-'} />
               <DetailField label="顏色" value={label.color} />

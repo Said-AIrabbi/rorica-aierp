@@ -14,6 +14,7 @@ import { SecondaryProcessingPrint } from './SecondaryProcessingPrint'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -290,7 +291,9 @@ export function SecondaryProcessingDetailPage() {
                 </div>
                 <div className="space-y-1 sm:col-span-2">
                   <Label className="text-xs">備註</Label>
-                  <Input
+                  {/* 多行：列印時依輸入的換行顯示（2026-11-30） */}
+                  <Textarea
+                    rows={3}
                     value={vendorDraft.note ?? ''}
                     onChange={(e) => setVendorDraft((prev) => ({ ...prev, note: e.target.value }))}
                     placeholder="非必填"

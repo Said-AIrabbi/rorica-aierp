@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, AlertTriangle, Lock, Plus, Save, Send, X } from 'lucide-react'
+import { ArrowLeft, AlertTriangle, Lock, Plus, Save, Send, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { WithdrawDraftButton, WithdrawalNotes } from '@/components/shared/WithdrawDraft'
@@ -23,6 +23,7 @@ import { getVendor, primaryContactName, productBranchSuffix, vendorDisplayName }
 import {
   addPurchaseOrderItemsFromNotices,
   removeNoticeFromPurchaseOrder,
+  removePurchaseOrderItem,
   savePurchaseOrderDraft,
   approvePurchaseOrder,
   completePurchaseOrderDraft,
@@ -83,6 +84,10 @@ export function PurchaseOrderDetailPage() {
   const [draftUnitPrices, setDraftUnitPrices] = useState<Record<string, string>>({})
   /** 明細廠商品名（決策158）：與單價同一時機編輯、同一顆儲存鍵 */
   const [draftVendorNames, setDraftVendorNames] = useState<Record<string, string>>({})
+  /** 明細顏色（2026-11-30）：草稿可手填，隨同一顆儲存鍵寫入；簽核送出時記進產品主檔歷史色號 */
+  const [draftColors, setDraftColors] = useState<Record<string, string>>({})
+  /** 上面幾份明細草稿屬於哪一張單：換單據時整份重帶，同一張單只增減列 */
+  const draftOrderId = useRef<string | null>(null)
 
   // 草稿欄位一律由單據現值帶入：草稿可以分多次補齊，重新進頁面要看到上次存的內容
   useEffect(() => {
@@ -93,12 +98,21 @@ export function PurchaseOrderDetailPage() {
       setDraftDyeVendorId(order.dyeVendorId ?? '')
       setDraftDueDate(order.dueDate.slice(0, 10))
       setDraftNote(order.note ?? '')
-      setDraftUnitPrices(
-        Object.fromEntries(order.items.map((i) => [i.id, i.unitPrice != null ? String(i.unitPrice) : ''])),
-      )
-      setDraftVendorNames(Object.fromEntries(order.items.map((i) => [i.id, i.vendorProductName ?? ''])))
     }
-    // 明細列數改變（合併加入或移除表1，決策163）時也要重設，新列才有輸入欄位
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [order?.id])
+
+  // 明細的單價與廠商品名：換單據時由現值帶入；同一張單明細列數改變（合併加入、移除表1、刪除單項）時
+  // 只補上新列、去掉已刪的列，其他列輸入中尚未儲存的內容保留——刪一列不該把別列剛填的單價洗掉
+  useEffect(() => {
+    if (!order || order.status !== '草稿') return
+    const keep = <T,>(prev: Record<string, T>, saved: (i: PurchaseOrder['items'][number]) => T, sameOrder: boolean) =>
+      Object.fromEntries(order.items.map((i) => [i.id, sameOrder && i.id in prev ? prev[i.id] : saved(i)]))
+    const sameOrder = draftOrderId.current === order.id
+    draftOrderId.current = order.id
+    setDraftUnitPrices((prev) => keep(prev, (i) => (i.unitPrice != null ? String(i.unitPrice) : ''), sameOrder))
+    setDraftVendorNames((prev) => keep(prev, (i) => i.vendorProductName ?? '', sameOrder))
+    setDraftColors((prev) => keep(prev, (i) => i.color ?? '', sameOrder))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order?.id, order?.items.length])
 
@@ -122,6 +136,16 @@ export function PurchaseOrderDetailPage() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['purchaseOrders'] })
       toast.success('已移除該表1 的明細，可另開訂購單或併到別張')
+    },
+    onError: (error: Error) => toast.error(error.message),
+  })
+
+  /** 刪除明細單項：被刪的列回到表1 未下訂，可再從「從其他表1 加入明細」加回 */
+  const removeItemMutation = useMutation({
+    mutationFn: (itemId: string) => removePurchaseOrderItem(id!, itemId),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['purchaseOrders'] })
+      toast.success('已刪除該項明細；之後可用「從其他表1 加入明細」加回')
     },
     onError: (error: Error) => toast.error(error.message),
   })
@@ -192,6 +216,7 @@ export function PurchaseOrderDetailPage() {
         note: draftNote,
         itemUnitPrices: draftPricePayload(),
         itemVendorProductNames: draftVendorNames,
+        itemColors: draftColors,
       }),
     onSuccess: async (updated) => {
       await invalidateAll()
@@ -211,6 +236,7 @@ export function PurchaseOrderDetailPage() {
         note: draftNote,
         itemUnitPrices: draftPricePayload(),
         itemVendorProductNames: draftVendorNames,
+        itemColors: draftColors,
       }),
     onSuccess: async (updated) => {
       await invalidateAll()
@@ -598,6 +624,7 @@ export function PurchaseOrderDetailPage() {
             <Table className="min-w-[44rem]">
               <TableHeader>
                 <TableRow>
+                  {canMerge && <TableHead className="w-10" aria-label="刪除" />}
                   {merged && <TableHead>來源表1</TableHead>}
                   <TableHead>客戶品名</TableHead>
                   <TableHead>皇加品名</TableHead>
@@ -616,6 +643,23 @@ export function PurchaseOrderDetailPage() {
               <TableBody>
                 {order.items.map((item) => (
                   <TableRow key={item.id}>
+                    {/* 刪除單項（2026-11-30）：未送簽草稿才有；主表1 最後一項由資料層擋下並說明原因 */}
+                    {canMerge && (
+                      <TableCell className="w-10 px-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-destructive hover:text-destructive"
+                          title={`刪除 ${item.roricaProductName}／${item.color}`}
+                          aria-label={`刪除 ${item.roricaProductName}／${item.color}`}
+                          disabled={removeItemMutation.isPending}
+                          onClick={() => removeItemMutation.mutate(item.id)}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </TableCell>
+                    )}
                     {merged && <TableCell className="whitespace-nowrap">{purchaseItemNoticeId(order, item)}</TableCell>}
                     <TableCell>{item.customerProductName}</TableCell>
                     <TableCell>
@@ -636,7 +680,23 @@ export function PurchaseOrderDetailPage() {
                         item.vendorProductName || '-'
                       )}
                     </TableCell>
-                    <TableCell>{item.color}</TableCell>
+                    {/*
+                      顏色（2026-11-30）：草稿可手填。簽核送出時①表1 對應那一列同步改成這個顏色（入庫布卷與出貨挑布依表1）
+                      ②記進產品主檔歷史顏色——手填的沒有色樣編號，不算歷史色號，開染單時當新顏色打色
+                    */}
+                    <TableCell>
+                      {order.status === '草稿' && canEditDraft ? (
+                        <Input
+                          className="w-32"
+                          value={draftColors[item.id] ?? ''}
+                          placeholder={item.color || '顏色'}
+                          title="簽核送出時，表1 對應那一列的顏色會一併改成這裡的顏色"
+                          onChange={(e) => setDraftColors((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                        />
+                      ) : (
+                        item.color
+                      )}
+                    </TableCell>
                     <TableCell className="text-right">
                       <BasisQty yard={item.yard} meter={item.meter} unit={itemUnit} />
                     </TableCell>

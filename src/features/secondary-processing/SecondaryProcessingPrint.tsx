@@ -111,7 +111,7 @@ export function SecondaryProcessingPrint({ order }: { order: SecondaryProcessing
 
       {order.note && (
         <PrintSection title="備註">
-          <div style={{ border: '0.5pt solid #000', minHeight: '12mm', padding: '1.5mm 2mm' }}>{order.note}</div>
+          <div className="pr-note-box" style={{ border: '0.5pt solid #000', minHeight: '12mm', padding: '1.5mm 2mm' }}>{order.note}</div>
         </PrintSection>
       )}
     </PrintSheet>

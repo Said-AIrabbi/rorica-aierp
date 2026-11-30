@@ -166,7 +166,7 @@ export function StockOverviewPage() {
               <table className="w-full min-w-[44rem] caption-bottom text-sm">
                 <TableHeader>
                   <TableRow className="bg-muted hover:bg-muted">
-                    <TableHead className={cn(STICKY_HEAD, 'left-0 z-30')}>布卷條碼</TableHead>
+                    <TableHead className={cn(STICKY_HEAD, 'left-0 z-30')}>入庫條碼</TableHead>
                     <TableHead className={STICKY_HEAD}>長度</TableHead>
                     <TableHead className={STICKY_HEAD}>幅寬</TableHead>
                     <TableHead className={STICKY_HEAD}>批</TableHead>

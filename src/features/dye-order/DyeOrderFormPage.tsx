@@ -473,8 +473,9 @@ export function DyeOrderFormPage() {
           <CardContent>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div className="space-y-1.5">
-                <Label>收布編號</Label>
-                <Input {...register('greigeFabricCode')} placeholder="例：T3268305" />
+                {/* 收布編號＝廠商給的胚布編號（2026-11-30）：空白時詳情與列印帶同一張表1、同一產品的表3，或產品主檔這家廠商的編號 */}
+                <Label>收布編號（廠商給的胚布編號）</Label>
+                <Input {...register('greigeFabricCode')} placeholder="空白＝帶表3／產品主檔的編號，如 FM25090018" />
               </div>
               <div className="space-y-1.5">
                 <Label>成品數量合計（唯讀，各列加總）</Label>

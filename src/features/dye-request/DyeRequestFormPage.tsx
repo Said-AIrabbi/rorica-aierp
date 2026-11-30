@@ -15,6 +15,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/mocks/api'
 import { createDyeRequest } from '@/mocks/mutations'
 import { productBranchLabel, resolveProduct } from '@/mocks/data'
+import { vendorGreigeCodeOf } from '@/lib/workflow'
 import { dyeRequestFormSchema, type DyeRequestFormValues } from './schema'
 
 export function DyeRequestFormPage() {
@@ -55,8 +56,9 @@ export function DyeRequestFormPage() {
   const parentId = watch('parentId')
   const dyeVendorId = watch('dyeVendorId')
   const productName = watch('productName')
-  // 胚布編號依皇加品名自動帶出；自由輸入的全新品名查無主檔時留空
+  // 胚布編號（廠商的叫法）依皇加品名＋染整廠，自產品主檔「各廠商胚布編號」帶出；查無主檔或沒登記時留空，建單後草稿可改
   const selectedProduct = resolveProduct(watch('productId'), productName)
+  const greigePreview = vendorGreigeCodeOf(selectedProduct, dyeVendorId)
 
   return (
     <div>
@@ -117,8 +119,14 @@ export function DyeRequestFormPage() {
               </div>
 
               <div className="space-y-1.5">
-                <Label>胚布編號（唯讀，依皇加品名自動帶出）</Label>
-                <Input value={selectedProduct?.greigeFabricCode ?? ''} disabled placeholder="請先選擇皇加品名" />
+                <Label>胚布編號（依皇加品名＋染整廠自動帶出，建單後草稿可改）</Label>
+                <Input
+                  value={greigePreview ?? ''}
+                  disabled
+                  placeholder={
+                    !selectedProduct || !dyeVendorId ? '請先選擇皇加品名與染整廠' : '主檔未登記此廠商的胚布編號，建單後請手填'
+                  }
+                />
               </div>
 
               <div className="space-y-1.5">

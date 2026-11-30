@@ -118,7 +118,7 @@ export function ProductStockCard({ product }: { product: Product }) {
                 <Table>
                   <TableHeader className="sticky top-0 bg-muted">
                     <TableRow>
-                      <TableHead>布卷條碼</TableHead>
+                      <TableHead>入庫條碼</TableHead>
                       <TableHead>顏色</TableHead>
                       <TableHead>批</TableHead>
                       <TableHead className="text-right">長度（雙單位）</TableHead>

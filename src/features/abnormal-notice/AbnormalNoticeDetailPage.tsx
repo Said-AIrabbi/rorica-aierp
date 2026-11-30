@@ -691,7 +691,7 @@ export function AbnormalNoticeDetailPage() {
             {notice.status === '處理中' && approved && canReviewReturn && (
               <div className="mb-3 grid grid-cols-1 gap-3 rounded-lg border border-border p-3 sm:grid-cols-3">
                 <div className="space-y-1">
-                  <Label className="text-xs">退回布卷條碼（客戶端遺失條碼可留空）</Label>
+                  <Label className="text-xs">退回入庫條碼（客戶端遺失條碼可留空）</Label>
                   <Select value={returnRollCode} onValueChange={setReturnRollCode}>
                     <SelectTrigger className="w-full">
                       <SelectValue placeholder="條碼遺失（改開新條碼）" />

@@ -5,11 +5,13 @@ import type {
   AbnormalNotice,
   DraftApprovalState,
   DyeOrder,
+  DyeRequest,
   GoodsReceipt,
   PackingNotice,
   PackingNoticeItem,
   PackingNoticeMarking,
   PackingNoticeTolerance,
+  Product,
   PurchaseOrder,
   PurchaseOrderItem,
   SecondaryProcessingOrder,
@@ -327,6 +329,48 @@ export function dyeItemNoticeId(order: Pick<DyeOrder, 'parentId'>, item: { sourc
 /** 這張表4 關聯的所有表1，主表1 排第一 */
 export function dyeOrderNoticeIds(order: Pick<DyeOrder, 'parentId' | 'items'>): string[] {
   return [...new Set([order.parentId, ...order.items.map((i) => dyeItemNoticeId(order, i))])]
+}
+
+// ---------- 胚布編號（2026-11-30：廠商的叫法，同一皇加品名每家廠商不同） ----------
+
+/** 產品主檔登記的某家廠商胚布編號；沒登記回傳 undefined（不退回主檔的入庫條碼欄，那不是廠商的編號） */
+export function vendorGreigeCodeOf(
+  product: Pick<Product, 'vendorGreigeCodes'> | undefined,
+  vendorId: string | undefined,
+): string | undefined {
+  if (!product || !vendorId) return undefined
+  return product.vendorGreigeCodes?.find((v) => v.vendorId === vendorId)?.code.trim() || undefined
+}
+
+/**
+ * 表4「收布編號」（＝廠商給的胚布編號）的值與來源：
+ *   ① 本單手動填的 greigeFabricCode
+ *   ② 同一張表1（含合併進來的表1）、同一產品的表3——打色與染整必定同一家廠商，表3 草稿又可改，故以表3 為準；有多張取委託日最新
+ *   ③ 沒有表3（不需打色）時，產品主檔登記的這家染整廠胚布編號
+ * 產品以 productId 對；表4 沒記 productId 的舊資料改用品名對。
+ */
+export function dyeOrderGreigeCode(
+  order: Pick<DyeOrder, 'parentId' | 'items' | 'productId' | 'productName' | 'vendorId' | 'greigeFabricCode'>,
+  dyeRequests: Pick<DyeRequest, 'id' | 'parentId' | 'productId' | 'greigeFabricCode' | 'requestDate'>[],
+  products: Pick<Product, 'id' | 'productName' | 'vendorGreigeCodes'>[],
+): { value?: string; source: 'manual' | 'dye-request' | 'product' | 'none'; dyeRequestId?: string; defaultValue?: string } {
+  const product = products.find((p) => p.id === order.productId) ?? products.find((p) => p.productName === order.productName)
+  const productKey = order.productId ?? product?.id
+  const notices = dyeOrderNoticeIds(order)
+  const request = dyeRequests
+    .filter(
+      (r) => r.greigeFabricCode && notices.includes(r.parentId) && (r.productId === productKey || r.productId === order.productName),
+    )
+    .sort((a, b) => b.requestDate.localeCompare(a.requestDate))[0]
+  const fromMaster = vendorGreigeCodeOf(product, order.vendorId)
+  const auto = request
+    ? { value: request.greigeFabricCode, source: 'dye-request' as const, dyeRequestId: request.id }
+    : fromMaster
+      ? { value: fromMaster, source: 'product' as const }
+      : { value: undefined, source: 'none' as const }
+  const manual = order.greigeFabricCode?.trim()
+  if (manual) return { value: manual, source: 'manual', defaultValue: auto.value }
+  return { ...auto, defaultValue: auto.value }
 }
 
 // ---------- 表8 與表1 的對應（決策163：一張表8 可合併多張表1，一張表1 可分多張表8 出） ----------

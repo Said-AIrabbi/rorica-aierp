@@ -28,16 +28,21 @@ import { colorRatioText, purchaseOrderNoticeIds } from '@/lib/workflow'
  */
 const buildColumns = (isGreige: boolean): PrintColumn<PurchaseOrderItem>[] => [
   { header: '項次', cell: (_r, i) => i + 1, align: 'center', width: '10mm' },
-  {
-    header: '皇加品名',
-    cell: (r) => `${r.roricaProductName}${productBranchSuffix(r.productId)}`,
-    width: isGreige ? '100mm' : '40mm',
-  },
+  // 皇加品名：訂購成品才印；訂購胚布不印（2026-11-30）——胚布廠只認自己的廠商品名，寬度全歸廠商品名
+  ...(isGreige
+    ? []
+    : [
+        {
+          header: '皇加品名',
+          cell: (r: PurchaseOrderItem) => `${r.roricaProductName}${productBranchSuffix(r.productId)}`,
+          width: '40mm',
+        },
+      ]),
   // 廠商品名（決策158）：放在皇加品名與顏色之間，廠商對照自己的叫法才認得是哪一項；寬度由品名與包裝方式撥出
   {
     header: '廠商品名',
     cell: (r: PurchaseOrderItem) => r.vendorProductName ?? ' ',
-    width: isGreige ? '58mm' : '36mm',
+    width: isGreige ? '158mm' : '36mm',
   },
   // 顏色欄由 18mm 加寬（2026/10/20）：實際色名常帶色號與說明；決策158 加入廠商品名後為 36mm
   ...(isGreige ? [] : [{ header: '顏色', cell: (r: PurchaseOrderItem) => r.color, width: '36mm' }]),
@@ -122,7 +127,7 @@ export function PurchaseOrderPrint({ order }: { order: PurchaseOrder }) {
 
       {order.note && (
         <PrintSection title="備註">
-          <div style={{ border: '0.5pt solid #000', minHeight: '12mm', padding: '1.5mm 2mm' }}>{order.note}</div>
+          <div className="pr-note-box" style={{ border: '0.5pt solid #000', minHeight: '12mm', padding: '1.5mm 2mm' }}>{order.note}</div>
         </PrintSection>
       )}
     </PrintSheet>

@@ -150,6 +150,12 @@ export interface ShrinkageRecord {
   recordedAt: string
 }
 
+/** 某家廠商對這個皇加品名的胚布編號（廠商自己的叫法，如東齊收布編號 FM25090018） */
+export interface VendorGreigeCode {
+  vendorId: string
+  code: string
+}
+
 export interface Product {
   /**
    * 記錄識別碼：即「產品編號-產品序號」（1-11-01、8-13-02），系統不另設第三組編號。
@@ -170,8 +176,18 @@ export interface Product {
   productName: string
   /** 客戶品名：與皇加品名一對一對應，表1明細輸入皇加品名後由本主檔帶出 */
   customerProductName: string
-  /** 胚布編號：表3打色通知單依皇加品名自動帶出，唯讀 */
+  /**
+   * 入庫條碼（2026-11-30 起畫面改稱「入庫條碼」，原稱胚布編號）：入庫時產生布卷條碼的前段，
+   * 條碼格式「本欄＋流水號」不變（如 T3268305-01）。
+   * 它**不是**廠商的胚布編號——同一皇加品名在每家廠商的胚布編號都不同，見 vendorGreigeCodes。
+   * 欄位名沿用 greigeFabricCode 以免動到既有資料與條碼產生邏輯。
+   */
   greigeFabricCode?: string
+  /**
+   * 各廠商胚布編號（2026-11-30 新增）：同一皇加品名（如 KK28）在東齊是 FM25090018、在別家又是另一個號碼；即表4 的「收布編號」。
+   * 表3 建單時依所選染整廠帶出；表3 結案後可人工「納入產品主檔」更新對應廠商這一筆（比照成品規格）。
+   */
+  vendorGreigeCodes?: VendorGreigeCode[]
   categoryCode: (typeof PRODUCT_CATEGORIES)[number]['code']
   /**
    * 產品序號（產品分支）：唯讀，建檔時由系統自動指派。
@@ -232,6 +248,13 @@ export interface Vendor {
   address?: string
   /** 發票地址：與公司地址為獨立欄位，開票地址不一定同公司地址 */
   invoiceAddress?: string
+  /**
+   * 收貨地址（2026-11-30 使用者要求）：廠商層級一組，放在「廠商資料」區塊，不再逐聯絡窗口填寫。
+   * 屬廠商聯絡資訊群組（權限規格決策58）：看不到的人讀取時遮蔽、存檔時沿用原值。
+   */
+  shippingAddress?: string
+  /** 銀行帳戶（同上，廠商層級一組；銀行／分行／戶名／帳號，自由文字） */
+  bankAccount?: string
   /**
    * 聯絡資訊（決策151）：與客戶主檔相同，可多組、第一組為主要聯絡人，單據帶出的即為這一組。
    * 取代原本的「負責人／聯絡人」與「電話」兩個單一欄位。
@@ -788,7 +811,10 @@ export interface DyeRequest {
   dyeVendorId: string
   requestDate: string
   productId: string
-  /** 胚布編號：唯讀，依皇加品名自動帶出 */
+  /**
+   * 胚布編號（廠商的叫法）：建單時依皇加品名＋染整廠，自產品主檔「各廠商胚布編號」帶出，主檔沒登記則留空；
+   * 2026-11-30 起草稿可改，只改本單；結案後可人工納入產品主檔（applyDyeRequestGreigeCode）。
+   */
   greigeFabricCode?: string
   colors: DyeRequestColorEntry[]
   /** 色卡送樣確認：完整送樣子流程，退回不設次數上限，選「退回」後該筆鎖定、自動新增下一筆 */
@@ -930,7 +956,12 @@ export interface DyeOrder {
   /** 備註：自由文字，供記錄染色技法代稱（如「厚染」）等；單卷碼數上限為系統另行計算的提示文字，非存於此欄 */
   note?: string
   items: DyeOrderItem[]
-  /** 使用胚布：收布編號 */
+  /**
+   * 使用胚布：收布編號＝廠商給的胚布編號（2026-11-30 確認；如東齊的 FM25090018）。
+   * 同一產品以前在這家下過單就沿用舊編號，沒有才由染廠給新的。
+   * 本欄是本單手動填的值、只影響本單；空白時畫面與列印帶同一張表1、同一產品的表3 胚布編號，
+   * 沒有表3 再帶產品主檔登記的這家染整廠編號（見 lib/workflow.ts dyeOrderGreigeCode）。
+   */
   greigeFabricCode?: string
   /** 出貨檢樣，如 0.5Y */
   shippingSampleQty?: number

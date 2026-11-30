@@ -76,8 +76,9 @@ const SPECS: Record<string, Spec> = {
   // 廠商主檔的聯絡資訊（決策151 改為與客戶相同後，比照客戶遮蔽；權限規格決策58）。
   // 公司地址不遮——表4「受託加工廠資訊」與表5 都要帶，比照客戶主檔的公司地址
   vendors: {
-    own: { 廠商聯絡資訊: ['taxId'] },
-    items: [{ key: 'contacts', map: { 廠商聯絡資訊: ['email', 'phone', 'mobile', 'shippingAddress', 'bankAccount'] } }],
+    // 收貨地址、銀行帳戶 2026-11-30 改為廠商層級（廠商資料區塊）；聯絡窗口上的舊值仍照樣遮
+    own: { 廠商聯絡資訊: ['taxId', 'shippingAddress', 'bankAccount'] },
+    items: [{ key: 'contacts', map: { 廠商聯絡資訊:['email', 'phone', 'mobile', 'shippingAddress', 'bankAccount'] } }],
   },
 }
 

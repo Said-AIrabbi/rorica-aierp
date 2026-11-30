@@ -222,7 +222,7 @@ export function HomePage() {
           to="/masters/products"
           queryKey="fabricLabels"
           formCode="表7"
-          title="布卷條碼標籤"
+          title="入庫條碼標籤"
           description="入庫時並行產生、貼於布捲上；布卷資料併入商品主檔，點入商品即可檢視該分支所有布卷"
           icon={Tags}
           query={api.fabricLabels}

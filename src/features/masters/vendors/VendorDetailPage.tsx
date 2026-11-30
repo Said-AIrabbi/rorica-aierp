@@ -21,7 +21,14 @@ const VENDOR_TYPES: VendorType[] = ['成品供應商', '胚布供應商', '染�
 
 function toInput(vendor: Vendor): VendorInput {
   const { id: _id, ...rest } = vendor
-  return rest
+  // 收貨地址、銀行帳戶 2026-11-30 起改填在廠商層級；以前填在聯絡窗口上的，取第一筆有填的帶上來，存檔後即歸到廠商層級
+  const fromContacts = (key: 'shippingAddress' | 'bankAccount') =>
+    vendor.contacts.map((c) => c[key]?.trim()).find(Boolean) ?? ''
+  return {
+    ...rest,
+    shippingAddress: vendor.shippingAddress || fromContacts('shippingAddress'),
+    bankAccount: vendor.bankAccount || fromContacts('bankAccount'),
+  }
 }
 
 /** 新增時的空白表單：代碼先給下一個流水號當預設值，使用者可自行改寫 */
@@ -33,6 +40,8 @@ function emptyInput(): VendorInput {
     siteCode: '',
     address: '',
     invoiceAddress: '',
+    shippingAddress: '',
+    bankAccount: '',
     // 聯絡資訊至少一組：新增畫面直接開一列空白供填寫
     contacts: [EMPTY_CONTACT],
     taxId: '',
@@ -174,6 +183,32 @@ export function VendorDetailPage() {
               <Input value={draft.invoiceAddress ?? ''} onChange={(e) => set('invoiceAddress', e.target.value)} />
             </div>
 
+            {/* 收貨地址、銀行帳戶：廠商層級一組（2026-11-30 自聯絡資訊移上來）；屬廠商聯絡資訊，看不到的人不給輸入框、存檔沿用原值 */}
+            <div className="space-y-1 sm:col-span-2 lg:col-span-4">
+              <Label className="text-xs">收貨地址</Label>
+              {showPrivate || isNew ? (
+                <Input
+                  value={draft.shippingAddress ?? ''}
+                  onChange={(e) => set('shippingAddress', e.target.value)}
+                  placeholder="非必填，廠商實際收貨地點"
+                />
+              ) : (
+                <Input value="-" disabled />
+              )}
+            </div>
+            <div className="space-y-1 sm:col-span-2 lg:col-span-4">
+              <Label className="text-xs">銀行帳戶</Label>
+              {showPrivate || isNew ? (
+                <Input
+                  value={draft.bankAccount ?? ''}
+                  onChange={(e) => set('bankAccount', e.target.value)}
+                  placeholder="非必填，如「第一銀行 圓山分行 123-45678901 某某染整」"
+                />
+              ) : (
+                <Input value="-" disabled />
+              )}
+            </div>
+
             <div className="space-y-1">
               <Label className="text-xs">統一編號</Label>
               {/* 統一編號屬廠商聯絡資訊（決策58）：看不到的人編輯既有廠商時不給輸入框，存檔沿用原值；新增時仍須填寫 */}
@@ -209,6 +244,7 @@ export function VendorDetailPage() {
           onChange={(next) => set('contacts', next)}
           hint="同一個廠商可能有多個窗口（業務、生產、財務）。"
           showPrivate={showPrivate}
+          withAddressAndBank={false}
         />
       </div>
     </div>

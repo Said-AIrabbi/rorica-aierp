@@ -1,5 +1,13 @@
 import { isColorStale, COLOR_STALE_MONTHS } from '@/lib/dates'
-import type { Product } from '@/types'
+import type { ColorRecord, Product } from '@/types'
+
+/**
+ * 這筆歷史顏色算不算「有色號」：要有色樣編號（表3／表4 打色確認後才有）。
+ * 表2 簽核送出時手填記下的顏色沒有色樣編號，只是「用過這個顏色」，色號查詢一律當新顏色（2026-11-30）。
+ */
+export function hasSampleCode(record: Pick<ColorRecord, 'sampleCode'>): boolean {
+  return Boolean(record.sampleCode?.trim())
+}
 
 /**
  * 歷史色號查詢結果（供表1、表2 在開染單之前就先提醒使用者）。
@@ -64,7 +72,8 @@ export function lookupColorSample(params: {
   if (!product) return null
 
   const nameOf = params.vendorNameOf ?? ((id: string) => id)
-  const records = product.colors.filter((c) => c.color === color.trim())
+  // 只有打色確認過、有色樣編號的才算歷史色號；表2 手填記下的顏色沒有色樣編號，一律視為新顏色（2026-11-30）
+  const records = product.colors.filter((c) => c.color === color.trim() && hasSampleCode(c))
 
   if (dyeVendorId) {
     const matched = records.find((c) => c.dyeVendorId === dyeVendorId)

@@ -564,7 +564,8 @@ export const dyeRequests: DyeRequest[] = packingNotices.slice(0, 7).flatMap((pn,
       dyeVendorId: faker.helpers.arrayElement(vendors.filter((v) => v.types.includes('染整廠'))).id,
       requestDate: createdAt.toISOString(),
       productId: product.id,
-      greigeFabricCode: product.greigeFabricCode,
+      // 胚布編號是廠商的叫法（2026-11-30）：示範產品沒有登記各廠商胚布編號，故留空，不帶主檔的入庫條碼欄
+      greigeFabricCode: undefined,
       // 色樣編號為染整廠打色完成後回覆才填入：草稿／已送出階段尚未回覆，故留空
       colors: colorNames.map((color, k) => ({
         id: `${id}-C${k + 1}`,

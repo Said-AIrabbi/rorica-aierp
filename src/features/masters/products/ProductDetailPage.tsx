@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Save } from 'lucide-react'
+import { ArrowLeft, Plus, Save, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { Button } from '@/components/ui/button'
@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api } from '@/mocks/api'
-import { customers, getVendor } from '@/mocks/data'
+import { customers, getVendor, vendorDisplayName } from '@/mocks/data'
 import {
   createProduct,
   deleteProduct,
@@ -37,6 +37,7 @@ function toInput(product: Product): ProductInput {
     categoryCode: product.categoryCode,
 
     greigeFabricCode: product.greigeFabricCode,
+    vendorGreigeCodes: product.vendorGreigeCodes ?? [],
     material: product.material,
     greigeSpec: product.greigeSpec,
     finishedSpec: product.finishedSpec,
@@ -61,6 +62,7 @@ function emptyInput(): ProductInput {
     customerId: customers[0]?.id ?? '',
     categoryCode: PRODUCT_CATEGORIES[0].code,
     greigeFabricCode: '',
+    vendorGreigeCodes: [],
     material: '',
     greigeSpec: '',
     finishedSpec: '',
@@ -90,6 +92,7 @@ export function ProductDetailPage() {
   const queryClient = useQueryClient()
   const { canMaintain, canSee } = useCurrentAccount()
   const { data = [] } = useQuery({ queryKey: ['products'], queryFn: api.products })
+  const { data: vendors = [] } = useQuery({ queryKey: ['vendors'], queryFn: api.vendors })
   // 新增與編輯共用同一份表單：路由 /masters/products/new 即為新增模式
   const isNew = id === 'new'
   const product = data.find((p) => p.id === id)
@@ -243,12 +246,14 @@ export function ProductDetailPage() {
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs">胚布編號</Label>
+              {/* 2026-11-30 原「胚布編號」改稱入庫條碼：入庫產生布卷條碼的前段（本欄＋流水號），格式不變；廠商的胚布編號在下方另列 */}
+              <Label className="text-xs">入庫條碼</Label>
               <Input
                 value={draft.greigeFabricCode ?? ''}
                 onChange={(e) => set('greigeFabricCode', e.target.value)}
                 placeholder="例：T3268305"
               />
+              <p className="text-xs text-muted-foreground">入庫時布卷條碼的前段，如 T3268305-01</p>
             </div>
             <div className="space-y-1">
               <Label className="text-xs">產品說明</Label>
@@ -257,6 +262,79 @@ export function ProductDetailPage() {
                 onChange={(e) => set('characteristics', e.target.value)}
                 placeholder="例：暢銷款緞布:薄緞"
               />
+            </div>
+
+            {/*
+              各廠商胚布編號（2026-11-30）：同一皇加品名在每家廠商的胚布編號不同（如 KK28 在東齊的收布編號 FM25090018）。
+              表3 建單時依所選染整廠帶出；表3 結案後可「納入商品主檔胚布編號」更新這裡（比照成品規格）。
+            */}
+            <div className="space-y-2 sm:col-span-2 lg:col-span-4">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs">各廠商胚布編號（廠商的編號，每家不同）</Label>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => set('vendorGreigeCodes', [...(draft.vendorGreigeCodes ?? []), { vendorId: '', code: '' }])}
+                >
+                  <Plus className="mr-1 h-4 w-4" /> 新增廠商
+                </Button>
+              </div>
+              {(draft.vendorGreigeCodes ?? []).length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  尚未登記。表3 建單時會依染整廠帶出這裡的編號；沒登記則表3 留空由生管手填。
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {(draft.vendorGreigeCodes ?? []).map((row, i) => (
+                    <div key={i} className="flex flex-wrap items-center gap-2">
+                      <select
+                        className="h-9 min-w-[14rem] rounded-md border border-input bg-background px-2 text-sm"
+                        value={row.vendorId}
+                        onChange={(e) =>
+                          set(
+                            'vendorGreigeCodes',
+                            (draft.vendorGreigeCodes ?? []).map((r, j) => (j === i ? { ...r, vendorId: e.target.value } : r)),
+                          )
+                        }
+                      >
+                        <option value="">請選擇廠商</option>
+                        {vendors.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {vendorDisplayName(v)}
+                          </option>
+                        ))}
+                      </select>
+                      <Input
+                        className="w-56"
+                        value={row.code}
+                        placeholder="例：FM25090018"
+                        onChange={(e) =>
+                          set(
+                            'vendorGreigeCodes',
+                            (draft.vendorGreigeCodes ?? []).map((r, j) => (j === i ? { ...r, code: e.target.value } : r)),
+                          )
+                        }
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="text-destructive hover:text-destructive"
+                        aria-label="刪除這一筆"
+                        onClick={() =>
+                          set(
+                            'vendorGreigeCodes',
+                            (draft.vendorGreigeCodes ?? []).filter((_, j) => j !== i),
+                          )
+                        }
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -452,7 +530,9 @@ export function ProductDetailPage() {
                       {isColorStale(c.lastUsedAt) && ' ⚠'}
                     </div>
                     <div className="mt-0.5 text-muted-foreground">
-                      色樣編號 {c.sampleCode}　染整廠 {getVendor(c.dyeVendorId)?.name ?? c.dyeVendorId}
+                      {/* 沒有色樣編號的是表2 手填記下的顏色：不算歷史色號，開染單時當新顏色打色（2026-11-30） */}
+                      {c.sampleCode?.trim() ? `色樣編號 ${c.sampleCode}` : '表2 手填，尚未打色（不算色號）'}　染整廠{' '}
+                      {getVendor(c.dyeVendorId)?.name ?? c.dyeVendorId}
                     </div>
                     <div className="text-muted-foreground">最後使用：{formatDate(c.lastUsedAt)}</div>
                     {/* 電腦色號：生管／管理員可直接在主檔登記（舊色號沒經過表3 時也補得進來），其餘角色唯讀 */}

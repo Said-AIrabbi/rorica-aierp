@@ -20,7 +20,7 @@ export function FabricLabelListPage() {
 
   const columns = useMemo<ColumnDef<FabricLabel, unknown>[]>(
     () => [
-      { accessorKey: 'rollCode', header: '布卷條碼（胚布編號-流水號）' },
+      { accessorKey: 'rollCode', header: '入庫條碼' },
       {
         // 布卷存的是記錄識別碼（產品編號-分支），畫面只顯示產品編號，分支已由品名後綴呈現
         id: 'productCode',
@@ -90,7 +90,7 @@ export function FabricLabelListPage() {
         data={data}
         searchPlaceholder="搜尋條碼、入庫單..."
         onRowClick={(row) => navigate(`/fabric-label/${row.id}`)}
-        emptyText={isLoading ? '載入中...' : '目前沒有布卷條碼紀錄'}
+        emptyText={isLoading ? '載入中...' : '目前沒有入庫條碼紀錄'}
       />
     </div>
   )

@@ -26,7 +26,7 @@ const handlingColumns: PrintColumn<HandlingRow>[] = [
 
 const returnedColumns: PrintColumn<ReturnedRoll>[] = [
   { header: '項次', cell: (_r, i) => i + 1, align: 'center', width: '10mm' },
-  { header: '原布卷條碼', cell: (r) => r.rollCode ?? '（條碼遺失）', width: '36mm' },
+  { header: '原入庫條碼', cell: (r) => r.rollCode ?? '（條碼遺失）', width: '36mm' },
   { header: '退回碼數 (Y)', cell: (r) => formatNumber(r.yard, 1), align: 'right', width: '26mm' },
   { header: '複核判定', cell: (r) => r.verdict, align: 'center', width: '22mm' },
   { header: '複核後條碼', cell: (r) => printValue(r.newRollCode), width: '36mm' },
@@ -106,7 +106,7 @@ export function AbnormalNoticePrint({ notice }: { notice: AbnormalNotice }) {
       footNote="客戶簽收後 6 個月內受理，成案後 12 個月內結案。退貨依實際碼數處理，不要求整批。"
     >
       <PrintSection title="異常問題">
-        <div style={{ border: '0.5pt solid #000', minHeight: '18mm', padding: '2mm' }}>{notice.issueNote}</div>
+        <div className="pr-note-box" style={{ border: '0.5pt solid #000', minHeight: '18mm', padding: '2mm' }}>{notice.issueNote}</div>
       </PrintSection>
 
       <PrintSection
@@ -134,7 +134,7 @@ export function AbnormalNoticePrint({ notice }: { notice: AbnormalNotice }) {
       )}
 
       <PrintSection title="生管回覆">
-        <div style={{ border: '0.5pt solid #000', minHeight: '14mm', padding: '2mm' }}>
+        <div className="pr-note-box" style={{ border: '0.5pt solid #000', minHeight: '14mm', padding: '2mm' }}>
           {printValue(notice.productionReply)}
         </div>
       </PrintSection>

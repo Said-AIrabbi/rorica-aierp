@@ -230,7 +230,7 @@ export function ShippingOrderDetailPage() {
         queryClient.invalidateQueries({ queryKey: ['fabricLabels'] }),
         queryClient.invalidateQueries({ queryKey: ['packingNotices'] }),
       ])
-      toast.success(`${updated.id} 已確認出貨完成，已扣減對應布卷條碼庫存`)
+      toast.success(`${updated.id} 已確認出貨完成，已扣減對應入庫條碼庫存`)
       // 部分出貨的捲仍在庫（決策166），但實體標籤上印的長度已過時：提醒重印，不強制
       const partial = (await api.fabricLabels()).filter(
         (l) => l.status === '在庫' && l.shipments?.some((s) => s.shippingOrderId === updated.id),
@@ -609,7 +609,7 @@ export function ShippingOrderDetailPage() {
                   <TableHead>客戶品名</TableHead>
                   <TableHead>皇加品名</TableHead>
                   <TableHead>色號</TableHead>
-                  <TableHead>布卷條碼（拼接時為捲號組合）</TableHead>
+                  <TableHead>入庫條碼（拼接時為捲號組合）</TableHead>
                   <TableHead className="text-right">數量 ({itemUnit})</TableHead>
                   <TableHead className="text-right">售價 ({priceCurrency}/{itemUnit === 'Yard' ? 'Y' : 'M'})</TableHead>
                   <TableHead className="text-right">金額 ({priceCurrency})</TableHead>
@@ -658,7 +658,7 @@ export function ShippingOrderDetailPage() {
                               setRollDraft((prev) => prev.map((codes, ci) => (ci === i ? [...codes, code] : codes)))
                             }}
                           >
-                            <option value="">{(rollDraft[i] ?? []).length > 0 ? '再加入一卷（拼接）' : '請選擇布卷條碼'}</option>
+                            <option value="">{(rollDraft[i] ?? []).length > 0 ? '再加入一卷（拼接）' : '請選擇入庫條碼'}</option>
                             {rollOptionsFor(item, i).map(({ label, match }) => {
                               const heldElsewhere =
                                 rollsReservedByOtherNotices({ parentId: order.parentId, items: [item] }, [[label.rollCode]]).length > 0

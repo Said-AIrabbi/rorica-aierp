@@ -14,16 +14,15 @@ import { colorRatioText, dyeOrderNoticeIds } from '@/lib/workflow'
  * 「57% NYLON/39% METALLIC/4% SPANDEX」），留在表內九欄的內容總寬 215mm，
  * 超出 A4 直式可用的 196mm（決策155 前為 190mm），每一格都會換行。欄寬其餘各欄依實測內容分配，合計 190mm，多出部分按比例分給各欄。
  */
+// 2026-11-30：列印不印「單卷碼數」與「成品數量」（系統畫面仍保留）；騰出的寬度分給顏色與對色標準，合計仍 190mm
 const columns: PrintColumn<DyeOrderItem>[] = [
   { header: '項次', cell: (_r, i) => i + 1, align: 'center', width: '10mm' },
-  { header: '顏色', cell: (r) => r.color, width: '18mm' },
+  { header: '顏色', cell: (r) => r.color, width: '34mm' },
   // 色樣編號是染廠回填的長編號（如 ORD-20260909-001-D1-L1-SAMPLE），實測需 49mm
   { header: '色樣編號', cell: (r) => r.sampleCode ?? '________', width: '59mm' },
-  { header: '對色標準', cell: (r) => r.colorMatchStandard ?? ' ', width: '30mm' },
-  { header: '單卷碼數', cell: (r) => (r.rollYard ? `${formatNumber(r.rollYard, 1)} Y` : ' '), align: 'right', width: '19mm' },
+  { header: '對色標準', cell: (r) => r.colorMatchStandard ?? ' ', width: '52mm' },
   // 預期縮率是皇加內部的估算，不印在交給染整廠的紙本上（決策159 同日修正）
   { header: '指染數量', cell: (r) => formatNumber(r.inDyeQty, 1), align: 'right', width: '19mm' },
-  { header: '成品數量', cell: (r) => formatNumber(r.finishedQty, 1), align: 'right', width: '19mm' },
   { header: '加工單價', cell: (r) => (r.unitPrice === undefined ? ' ' : formatNumber(r.unitPrice, 2)), align: 'right', width: '16mm' },
 ]
 
@@ -47,12 +46,17 @@ function vendorProductNames(order: DyeOrder): string {
 
 /**
  * 表4 染單－委託加工通知單列印版面：送染整廠的對外單據。
- * 依 PRD 版面順序，明細區塊在上、使用胚布區塊在下；
- * 「成品數量」的合計屬於使用胚布區塊，逐列的成品／指染數量則列於明細。
+ * 使用胚布只印收布編號；成品數量與單卷碼數 2026-11-30 起不印（系統畫面保留），明細只印指染數量。
  */
-export function DyeOrderPrint({ order }: { order: DyeOrder }) {
+export function DyeOrderPrint({
+  order,
+  greigeCode,
+}: {
+  order: DyeOrder
+  /** 收布編號（＝廠商給的胚布編號）：本單沒填時由呼叫端依表3／產品主檔推得（dyeOrderGreigeCode）；未傳時只印本單的值 */
+  greigeCode?: string
+}) {
   const vendor = getVendor(order.vendorId)
-  const finishedTotal = order.items.reduce((sum, i) => sum + i.finishedQty, 0)
 
   // 狀態、廠商地址、胚布到貨日、皇加聯絡窗口不列印：皆為內部流程資訊，
   // 對收單的染整廠沒有作業意義（地址是他們自己的、狀態與到貨日是皇加系統內的追蹤）
@@ -87,11 +91,7 @@ export function DyeOrderPrint({ order }: { order: DyeOrder }) {
           <tbody>
             <tr>
               <th style={{ width: '28mm' }}>收布編號</th>
-              <td>{order.greigeFabricCode ?? ' '}</td>
-              <th style={{ width: '28mm' }}>成品數量</th>
-              <td className="pr-num">
-                {formatNumber(finishedTotal, 1)} {order.unit}
-              </td>
+              <td>{greigeCode ?? order.greigeFabricCode ?? ' '}</td>
             </tr>
           </tbody>
         </table>
@@ -100,7 +100,7 @@ export function DyeOrderPrint({ order }: { order: DyeOrder }) {
 
       {order.note && (
         <PrintSection title="備註">
-          <div style={{ border: '0.5pt solid #000', minHeight: '12mm', padding: '1.5mm 2mm' }}>{order.note}</div>
+          <div className="pr-note-box" style={{ border: '0.5pt solid #000', minHeight: '12mm', padding: '1.5mm 2mm' }}>{order.note}</div>
         </PrintSection>
       )}
       {/* 明細放在最後：規格第二行讓每個項次佔兩行，放中間會把備註與使用胚布擠到次頁 */}
@@ -112,7 +112,6 @@ export function DyeOrderPrint({ order }: { order: DyeOrder }) {
           totalRow={columns.map((col, i) => {
             if (i === 0) return '合計'
             if (col.header === '指染數量') return formatNumber(order.items.reduce((s, x) => s + x.inDyeQty, 0), 1)
-            if (col.header === '成品數量') return formatNumber(order.items.reduce((s, x) => s + x.finishedQty, 0), 1)
             return null
           })}
         />
