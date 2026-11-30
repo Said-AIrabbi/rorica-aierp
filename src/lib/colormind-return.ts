@@ -60,7 +60,7 @@ function show(title: string, text: string, bad = false): void {
 
 /** 用短碼換配方並交回協作中心 */
 export async function finishColorMindReturn(code: string): Promise<void> {
-  show('正在帶回 ColorMind 配方…', '請稍候，不要關閉這個分頁。')
+  show('正在帶回 TCOLORMIND 配方…', '請稍候，不要關閉這個分頁。')
   try {
     const r = await fetch('/api/colormind/redeem', {
       method: 'POST',
@@ -69,7 +69,7 @@ export async function finishColorMindReturn(code: string): Promise<void> {
     })
     const body = (await r.json().catch(() => null)) as { recipes?: unknown[]; 色樣名稱?: string; error?: string } | null
     if (!r.ok || !body || !Array.isArray(body.recipes)) {
-      const err = body?.error ?? '帶回失敗，請回到 Agents協作中心重新開啟 ColorMind'
+      const err = body?.error ?? '帶回失敗，請回到 Agents協作中心重新開啟 TCOLORMIND'
       deliver({ error: err })
       show('沒有帶回配方', err, true)
       return
@@ -77,7 +77,7 @@ export async function finishColorMindReturn(code: string): Promise<void> {
     deliver({ result: body })
     show(`已帶回 ${body.recipes.length} 組配方`, `「${body.色樣名稱 ?? ''}」的配方已送回 Agents協作中心，這個分頁可以關閉。`)
   } catch {
-    deliver({ error: '連不上 ERP，請回到 Agents協作中心重新開啟 ColorMind' })
-    show('沒有帶回配方', '連不上 ERP，請回到 Agents協作中心重新開啟 ColorMind。', true)
+    deliver({ error: '連不上 ERP，請回到 Agents協作中心重新開啟 TCOLORMIND' })
+    show('沒有帶回配方', '連不上 ERP，請回到 Agents協作中心重新開啟 TCOLORMIND。', true)
   }
 }

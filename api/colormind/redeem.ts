@@ -20,7 +20,7 @@ async function handler(req: Request): Promise<Response> {
   const r = await callColorMind(REDEEM_PATH, { code })
   if (r.status !== 200) return json(r.body, r.status)
   const picked = normalizeRedeemed(r.body)
-  return picked ? json(picked) : json({ error: 'ColorMind 沒有帶回任何顏色，請在 ColorMind 點選一個顏色後再按「帶回配方」' }, 422)
+  return picked ? json(picked) : json({ error: 'TCOLORMIND 沒有帶回任何顏色，請在 TCOLORMIND 點選一個顏色後再按「帶回配方」' }, 422)
 }
 
 export default { fetch: handler }
