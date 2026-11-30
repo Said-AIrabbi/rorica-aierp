@@ -94,7 +94,7 @@ export function returnUrlFor(req: Request): string {
 /** 呼叫 ColorMind；回傳對方的狀態碼與內容，錯誤訊息轉成可給使用者看的中文 */
 export async function callColorMind(path: string, body: unknown): Promise<{ status: number; body: unknown }> {
   const cfg = config()
-  if (!cfg) return { status: 503, body: { error: 'ERP 尚未設定 ColorMind 金鑰（COLORMIND_API_KEY）' } }
+  if (!cfg) return { status: 503, body: { error: 'ERP 尚未設定 TCOLORMIND 金鑰（COLORMIND_API_KEY）' } }
   let res: Response
   try {
     res = await fetch(`${cfg.base}${path}`, {
@@ -106,20 +106,20 @@ export async function callColorMind(path: string, body: unknown): Promise<{ stat
     // detail：連線失敗的技術原因（錯誤代碼，不含金鑰），方便判斷是網路、DNS 還是憑證
     const cause = (e as { cause?: { code?: unknown; message?: unknown } }).cause
     const detail = String(cause?.code ?? cause?.message ?? (e instanceof Error ? e.message : e)).slice(0, 200)
-    return { status: 502, body: { error: '連不上 ColorMind，請稍後再試', detail } }
+    return { status: 502, body: { error: '連不上 TCOLORMIND，請稍後再試', detail } }
   }
   const data = (await res.json().catch(() => null)) as { error?: unknown; detail?: unknown } | null
   if (res.ok) return { status: 200, body: data }
   // 401 是金鑰問題、503 是對方尚未設定完成：都不是使用者能處理的，換成固定說明；400 帶對方的原因
   const reason =
     res.status === 401
-      ? 'ColorMind 金鑰不正確，請聯絡系統管理員'
+      ? 'TCOLORMIND 金鑰不正確，請聯絡系統管理員'
       : res.status === 503
-        ? 'ColorMind 這條串接尚未設定完成，請聯絡系統管理員（請勿重試）'
-        : typeof data?.detail === 'string' // ColorMind 的 400 原因放在 detail
+        ? 'TCOLORMIND 這條串接尚未設定完成，請聯絡系統管理員（請勿重試）'
+        : typeof data?.detail === 'string' // TCOLORMIND 的 400 原因放在 detail
           ? data.detail
           : typeof data?.error === 'string'
             ? data.error
-            : `ColorMind 回應 ${res.status}`
+            : `TCOLORMIND 回應 ${res.status}`
   return { status: res.status === 400 ? 400 : 502, body: { error: reason } }
 }
