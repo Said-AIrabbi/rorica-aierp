@@ -15,7 +15,7 @@ import { getCustomer } from '@/mocks/data'
 import { releaseStockReservation } from '@/mocks/mutations'
 import { formatDateTime } from '@/lib/dates'
 import { formatNumber } from '@/lib/units'
-import { isReservationHolding, isReservationLocking, isRollReserved } from '@/lib/inventory'
+import { isReservationHolding, isReservationLocking, isRollReserved, rollYard } from '@/lib/inventory'
 import { rollLengthText } from '@/components/shared/BasisQty'
 import { useCurrentAccount } from '@/lib/current-account-context'
 import { canReleaseReservation } from '@/lib/permissions'
@@ -72,7 +72,7 @@ export function StockOverviewPage() {
 
     return Array.from(onHand.values())
       .map(({ productName, color, labels }) => {
-        const onHandQty = labels.reduce((sum, l) => sum + l.length, 0)
+        const onHandQty = labels.reduce((sum, l) => sum + rollYard(l), 0)
         const reservedQty = activeReservations
           .filter((r) => r.productName === productName && r.color === color)
           .reduce((sum, r) => sum + r.qty, 0)
