@@ -233,7 +233,7 @@ export function HomePage() {
           queryKey="shippingOrders"
           formCode="表8"
           title="出貨單／樣品單"
-          description="有庫存路徑或無庫存待入庫路徑，確認後觸發拆庫存"
+          description="有現貨路徑或無現貨待入庫路徑，確認後觸發拆庫存"
           icon={Send}
           query={api.shippingOrders}
           getStatus={(item) => item.status}

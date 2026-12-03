@@ -105,7 +105,7 @@ export function ShippingOrderFormPage() {
       <PageHeader
         title="新增出貨單／樣品單"
         formCode="表8"
-        description="有庫存路徑：直接由表1調撥；無庫存路徑：需等表6入庫單完成才可調撥。"
+        description="有現貨路徑：直接由表1調撥；無現貨路徑：需等表6入庫單完成才可調撥。"
       />
 
       <form onSubmit={handleSubmit((values) => mutation.mutate(values))} className="space-y-4">
