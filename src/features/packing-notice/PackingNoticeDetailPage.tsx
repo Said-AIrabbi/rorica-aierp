@@ -880,7 +880,13 @@ export function PackingNoticeDetailPage() {
                         <TableCell className="text-right">
                           {formatNumber(r.qty, 0)} {r.unit}
                         </TableCell>
-                        <TableCell>{formatDateTime(r.expiresAt)}</TableCell>
+                        <TableCell>
+                          {r.pendingEffective ? (
+                            <span className="text-xs text-muted-foreground">表1 生效後起算 14 天</span>
+                          ) : (
+                            formatDateTime(r.expiresAt)
+                          )}
+                        </TableCell>
                         <TableCell>
                           <StatusBadge status={effectiveReservationStatus(r)} />
                           {isReservationHolding(r) && (

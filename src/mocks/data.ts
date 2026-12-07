@@ -785,6 +785,8 @@ export const stockReservations: StockReservation[] = packingNotices
       status: '預留中',
       createdAt,
       expiresAt: reservationExpiresAt(createdAt).toISOString(),
+      // 表1 還是草稿的預留，效期尚未起算
+      pendingEffective: pn.status === '草稿' ? true : undefined,
     }
   })
   .filter((r): r is StockReservation => r !== undefined)
@@ -803,7 +805,11 @@ export const shippingOrders: ShippingOrder[] = packingNotices.slice(0, 6).map((p
       sourceItemId: item.id,
       // 布卷條碼規則為「胚布編號-流水號」，取該品項對應產品分支的胚布編號；
       // 一筆明細可對應多個捲號（拼接出貨即記錄實際使用的捲號組合）
-      rollCodes: [`${resolveProduct(item.productId, item.roricaProductName)?.greigeFabricCode ?? 'T0000000'}-${j + 1}`],
+      // 還沒出貨的單不預帶條碼：實際出哪幾卷由倉管出貨時掃描帶入；已完成的單保留示範捲號
+      rollCodes:
+        status === '已完成'
+          ? [`${resolveProduct(item.productId, item.roricaProductName)?.greigeFabricCode ?? 'T0000000'}-${j + 1}`]
+          : [],
       yard,
       meter: Number(yardToMeter(yard).toFixed(1)),
       unitPrice: faker.number.float({ min: 90, max: 220, fractionDigits: 1 }),

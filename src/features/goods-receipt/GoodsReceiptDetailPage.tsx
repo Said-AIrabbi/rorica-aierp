@@ -117,6 +117,16 @@ export function GoodsReceiptDetailPage() {
     },
   })
 
+  /** 勾選「已人工複核」即自動儲存布卷明細（連同這張表上還沒存的其他修改），不必再按儲存 */
+  const autoSaveRollsMutation = useMutation({
+    mutationFn: (next: GoodsReceiptRoll[]) => updateGoodsReceiptRolls(id!, next),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['goodsReceipts'] })
+      toast.success('已自動儲存')
+    },
+    onError: (error: Error) => toast.error(error.message),
+  })
+
   const savePledgedQtyMutation = useMutation({
     mutationFn: () => updateGoodsReceiptPledgedQty(id!, pledgedQty.trim() === '' ? undefined : Number(pledgedQty)),
     onSuccess: async () => {
@@ -148,7 +158,11 @@ export function GoodsReceiptDetailPage() {
   })
 
   const statusMutation = useMutation({
-    mutationFn: (status: '已複核' | '已完成') => setGoodsReceiptStatus(id!, status),
+    /** 確認複核：先把畫面上的布卷明細存起來再複核，不必另外按儲存；完成入庫仍是獨立的第二步 */
+    mutationFn: async (status: '已複核' | '已完成') => {
+      if (status === '已複核') await updateGoodsReceiptRolls(id!, rolls)
+      return setGoodsReceiptStatus(id!, status)
+    },
     onSuccess: async (updated) => {
       // 入庫確認為「已完成」時會一併建立表7條碼、併入表8出貨單草稿、回頭結案表2訂購單／表1實際入庫對照，須一併刷新
       await Promise.all([
@@ -610,7 +624,11 @@ export function GoodsReceiptDetailPage() {
                           className="h-4 w-4"
                           checked={roll.reviewed ?? false}
                           disabled={roll.ocrConfidence !== '低'}
-                          onChange={(e) => updateRoll(index, { reviewed: e.target.checked })}
+                          onChange={(e) => {
+                            const reviewed = e.target.checked
+                            updateRoll(index, { reviewed })
+                            autoSaveRollsMutation.mutate(rolls.map((r, i) => (i === index ? { ...r, reviewed } : r)))
+                          }}
                         />
                       </TableCell>
                       <TableCell>

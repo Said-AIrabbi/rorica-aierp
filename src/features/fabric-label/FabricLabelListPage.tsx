@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import type { ColumnDef } from '@tanstack/react-table'
@@ -12,11 +12,20 @@ import { rollLengthText } from '@/components/shared/BasisQty'
 import { ColorSwatch } from '@/components/shared/ColorSwatch'
 import { digitalColorFor } from '@/lib/digital-color'
 import { rollDisplayStatus } from '@/lib/inventory'
+import { ScanInput, type ScanFeedback } from '@/components/shared/ScanInput'
+import { findLabelByScan, normalizeScan } from '@/lib/scan'
 import type { FabricLabel } from '@/types'
 
 export function FabricLabelListPage() {
   const navigate = useNavigate()
   const { data = [], isLoading } = useQuery({ queryKey: ['fabricLabels'], queryFn: api.fabricLabels })
+  const [scanFeedback, setScanFeedback] = useState<ScanFeedback | null>(null)
+  /** 掃條碼查詢：掃到就直接開那一卷；查不到留在本頁顯示原因 */
+  const handleScan = (raw: string) => {
+    const label = findLabelByScan(data, raw)
+    if (label) navigate(`/fabric-label/${label.id}`)
+    else setScanFeedback({ ok: false, text: `查無入庫條碼 ${normalizeScan(raw)}` })
+  }
 
   const columns = useMemo<ColumnDef<FabricLabel, unknown>[]>(
     () => [
@@ -85,6 +94,7 @@ export function FabricLabelListPage() {
           點進任一捲可檢視長度異動紀錄、分割或合併布卷，並列印貼附於布捲的實體標籤（表7 列印格式）。
         </span>
       </div>
+      <ScanInput className="mb-3" onScan={handleScan} feedback={scanFeedback} placeholder="掃描入庫條碼，直接開啟該布卷" autoFocus />
       <DataTable
         columns={columns}
         data={data}

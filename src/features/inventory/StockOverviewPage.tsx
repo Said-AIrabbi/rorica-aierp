@@ -204,7 +204,7 @@ export function StockOverviewPage() {
       <Card className="mt-6">
         <CardHeader>
           <CardTitle className="text-base">
-            庫存預留中（14天效期，逾期自動釋放；出完後的剩料保留至表1 結案）
+            庫存預留中（表1 生效起 14 天效期，逾期自動釋放；出完後的剩料保留至表1 結案）
           </CardTitle>
         </CardHeader>
         <CardContent className="px-0">
@@ -246,6 +246,8 @@ export function StockOverviewPage() {
                       <TableCell>
                         {isReservationHolding(r) ? (
                           <span className="text-xs text-muted-foreground">出完剩料，保留至表1 結案</span>
+                        ) : r.pendingEffective ? (
+                          <span className="text-xs text-muted-foreground">表1 生效後起算 14 天</span>
                         ) : (
                           formatDateTime(r.expiresAt)
                         )}

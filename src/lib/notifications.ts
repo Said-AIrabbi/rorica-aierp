@@ -117,7 +117,7 @@ export function buildNotifications(
   })
 
   stockReservations.forEach((r) => {
-    if (r.status !== '預留中') return
+    if (r.status !== '預留中' || r.pendingEffective) return
     const expiresAt = dayjs(r.expiresAt)
     if (expiresAt.diff(now, 'day') <= RESERVATION_REMINDER_DAYS && expiresAt.diff(now, 'day') >= 0) {
       items.push({

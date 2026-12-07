@@ -22,6 +22,9 @@ import {
   smallMarkingLines,
 } from '@/lib/workflow'
 import { PackagingSummary } from '@/components/shared/PackagingSummary'
+import { ScanInput, type ScanFeedback } from '@/components/shared/ScanInput'
+import { resolveShippingScan } from '@/lib/scan'
+import { rollYard } from '@/lib/inventory'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -85,6 +88,9 @@ export function ShippingOrderDetailPage() {
   const [rejectOpen, setRejectOpen] = useState(false)
   /** 布疋條碼草稿（決策162）：依明細列序，「已建立」後由倉管填入，按儲存才寫入 */
   const [rollDraft, setRollDraft] = useState<string[][]>([])
+  /** 掃條碼加入布卷：上一筆的結果，以及剛加入的那一列（短暫標示） */
+  const [scanFeedback, setScanFeedback] = useState<ScanFeedback | null>(null)
+  const [scannedRow, setScannedRow] = useState<number | null>(null)
   useEffect(() => {
     if (order) {
       setItemDraft(order.items)
@@ -276,6 +282,45 @@ export function ShippingOrderDetailPage() {
       .filter((l) => !rollDraft[row]?.includes(l.rollCode))
       .map((l) => ({ label: l, match: l.productName === item.roricaProductName && l.color === item.color }))
       .sort((a, b) => Number(b.match) - Number(a.match))
+  /**
+   * 數量提醒：這一列已挑的布卷長度合計不到出貨數量時回傳提醒文字（只提醒，不擋儲存與出貨）。
+   * 還沒挑捲的列不提醒——那是「尚未填入」，另有必填檢查。
+   */
+  const shortageOf = (item: ShippingOrderItem, codes: string[]): string | null => {
+    if (codes.length === 0) return null
+    const picked = codes.reduce((sum, code) => {
+      const label = fabricLabels.find((l) => l.rollCode === code)
+      return sum + (label ? rollYard(label) : 0)
+    }, 0)
+    if (picked >= item.yard - 0.05) return null
+    const digits = itemUnit === 'Yard' ? 0 : 1
+    const unitText = itemUnit === 'Yard' ? 'Y' : 'M'
+    const fmt = (yard: number) => `${formatNumber(toBasis(yard), digits)} ${unitText}`
+    return `數量不足：需要 ${fmt(item.yard)}，已挑 ${fmt(picked)}，還差 ${fmt(item.yard - picked)}`
+  }
+  /** 掃條碼加入布卷：放進同品名同色、還沒挑足的那一列；放不進去就顯示原因，不動明細 */
+  const handleScan = (raw: string) => {
+    const result = resolveShippingScan({
+      raw,
+      labels: fabricLabels,
+      items: order.items,
+      rollDraft,
+      heldBy: (item, code) =>
+        rollsReservedByOtherNotices({ parentId: order.parentId, items: [item] }, [[code]])[0]?.noticeId,
+    })
+    if (!result.ok) {
+      setScannedRow(null)
+      setScanFeedback({ ok: false, text: result.message })
+      return
+    }
+    const { row, label } = result
+    setRollDraft((prev) => order.items.map((_, i) => (i === row ? [...(prev[i] ?? []), label.rollCode] : (prev[i] ?? []))))
+    setScannedRow(row)
+    setScanFeedback({
+      ok: true,
+      text: `已加入第 ${row + 1} 列：${label.rollCode}（${label.productName}／${label.color}，${formatNumber(rollYard(label), 1)}Y）`,
+    })
+  }
   // 主表1：數量基準以它為準；合併單（決策163）的其他表1 由明細推算，嘜頭與包裝依表1 分段呈現
   const notice = packingNotices.find((n) => n.id === order.parentId)
   const noticeIds = shippingOrderNoticeIds(order)
@@ -567,6 +612,14 @@ export function ShippingOrderDetailPage() {
             {itemsEditable && '　—　由包裝通知單帶入，確認建單前可微調數量／售價或刪除品項；布疋條碼由倉管於建立後填入'}
             {rollsEditable && '　—　請填入實際出貨的布疋條碼（拼接時可選多捲）'}
           </CardTitle>
+          {rollsEditable && (
+            <div className="pt-2">
+              <ScanInput onScan={handleScan} feedback={scanFeedback} autoFocus />
+              <p className="mt-1 text-xs text-muted-foreground">
+                用掃描槍刷布卷上的入庫條碼，會自動放進同品名同顏色的明細列；刷完記得按「儲存布疋條碼」。
+              </p>
+            </div>
+          )}
           {canMerge && (
             <div className="pt-2">
               <Button type="button" variant="outline" size="sm" onClick={() => setAddOpen(true)}>
@@ -619,7 +672,7 @@ export function ShippingOrderDetailPage() {
               </TableHeader>
               <TableBody>
                 {(itemsEditable ? itemDraft : order.items).map((item, i) => (
-                  <TableRow key={`${item.rollCodes.join('+')}-${i}`}>
+                  <TableRow key={`${item.rollCodes.join('+')}-${i}`} className={scannedRow === i ? 'bg-success/10' : undefined}>
                     {merged && <TableCell className="whitespace-nowrap">{shippingItemNoticeId(order, item)}</TableCell>}
                     <TableCell>{item.customerProductName || '-'}</TableCell>
                     <TableCell>{item.roricaProductName || '-'}</TableCell>
@@ -649,6 +702,9 @@ export function ShippingOrderDetailPage() {
                               已預留給其他表1，不可出貨，請更換捲號
                             </p>
                           )}
+                          {shortageOf(item, rollDraft[i] ?? []) && (
+                            <p className="text-xs font-medium text-warning">{shortageOf(item, rollDraft[i] ?? [])}</p>
+                          )}
                           <select
                             className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
                             value=""
@@ -672,7 +728,12 @@ export function ShippingOrderDetailPage() {
                           </select>
                         </div>
                       ) : item.rollCodes.length > 0 ? (
-                        item.rollCodes.join('＋')
+                        <>
+                          {item.rollCodes.join('＋')}
+                          {order.status === '已建立' && shortageOf(item, item.rollCodes) && (
+                            <p className="mt-1 text-xs font-medium text-warning">{shortageOf(item, item.rollCodes)}</p>
+                          )}
+                        </>
                       ) : (
                         <span className="text-xs text-muted-foreground">待倉管填入</span>
                       )}

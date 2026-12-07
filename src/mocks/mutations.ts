@@ -42,6 +42,7 @@ import {
   noticeItemRemainingYard,
   noticeItemScheduleCap,
   noticeItemScheduledYard,
+  noticeItemShippedYard,
   abnormalCloseBlockers,
   abnormalFamily,
   shippingItemNoticeId,
@@ -459,6 +460,8 @@ function reserveRollsForItem(
     createdAt,
     // 重算時沿用原本的到期日（決策50：效期不重置），首次建立才由建立日起算 14 天
     expiresAt: keepExpiresAt ?? reservationExpiresAt(createdAt).toISOString(),
+    // 表1 還是草稿：先卡住庫存，14 天等表1 轉「生效」那天才起算（見 startReservationCountdownOnEffective）
+    pendingEffective: notice.status === '草稿' ? true : undefined,
   }
   stockReservations.unshift(reservation)
 
@@ -471,7 +474,8 @@ function reserveRollsForItem(
       customerProductName: item.customerProductName,
       roricaProductName: item.roricaProductName,
       color: item.color,
-      rollCodes: chosen.map((r) => r.rollCode),
+      // 不預帶預留的捲號：實際出哪幾卷由倉管出貨時掃描決定，出貨完成時預留再改掛過去
+      rollCodes: [],
       // 出貨數量以訂單需求量為準；整捲＋裁切時最後一捲裁剩的零碼布留庫存
       yard: item.yard,
       meter: Number(yardToMeter(item.yard).toFixed(1)),
@@ -806,6 +810,7 @@ export function approvePackingNotice(id: string): Promise<PackingNotice> {
 
   // ↓ 以下為「交易外」：失敗不影響表1 已經生效這件事
   applyPiDueDateOnEffective(updated)
+  startReservationCountdownOnEffective(updated.id, now)
   createDownstreamDraftsOnEffective(updated)
   return delay(packingNotices[idx])
 }
@@ -841,6 +846,14 @@ export function rejectPackingNotice(id: string, reason: string): Promise<Packing
  * 冪等鍵——表8 以「表1單號」為唯一鍵（autoCreateOrAppendShippingOrder 會併入既有草稿）、
  * 表2 以「表1單號＋來源明細 id」為唯一鍵。重試或連點兩下只會得到同一張草稿。
  */
+/** 表1 轉「生效」：草稿階段建立的預留從這一天起算 14 天效期；已經起算過的不重算 */
+function startReservationCountdownOnEffective(noticeId: string, at: string): void {
+  stockReservations.forEach((r, i) => {
+    if (r.packingNoticeId !== noticeId || !r.pendingEffective) return
+    stockReservations[i] = { ...r, pendingEffective: undefined, expiresAt: reservationExpiresAt(at).toISOString() }
+  })
+}
+
 function createDownstreamDraftsOnEffective(notice: PackingNotice): void {
   const outOfStockItems: PackingNoticeItem[] = []
 
@@ -863,9 +876,6 @@ function createDownstreamDraftsOnEffective(notice: PackingNotice): void {
     )
     if (alreadyShipping) return
 
-    const reservation = stockReservations.find(
-      (r) => r.packingNoticeItemId === item.id && r.status === '預留中',
-    )
     const product = resolveProduct(item.productId, item.roricaProductName)
     autoCreateOrAppendShippingOrder(notice.id, notice.customerId, [
       {
@@ -873,7 +883,8 @@ function createDownstreamDraftsOnEffective(notice: PackingNotice): void {
         customerProductName: item.customerProductName,
         roricaProductName: item.roricaProductName,
         color: item.color,
-        rollCodes: reservation?.rollCodes ?? [],
+        // 不預帶預留的捲號（同上）：由倉管出貨時掃描帶入
+        rollCodes: [],
         yard: item.yard,
         meter: Number(yardToMeter(item.yard).toFixed(1)),
         unitPrice: defaultShippingPrice(notice, item, product),
@@ -3049,32 +3060,59 @@ export function setGoodsReceiptStatus(id: string, status: GoodsReceipt['status']
     /**
      * 布卷併入表8 草稿：依每卷對應的表1 明細，分別併入**各自表1** 的出貨單草稿（決策163）——
      * 合併的表2／表4 入庫的貨屬於好幾張表1，不能全丟進主表1 那張。對不到明細的卷才歸主表1。
+     *
+     * 一卷一列、數量為該卷長度，但不預帶條碼——與有現貨路徑同一套做法，由倉管出貨時掃描帶入；
+     * 這批卷改以庫存預留鎖給這張表1（出別卷時預留跟著換，見 rebindReservationToShippedRolls）。
      */
-    const byNotice = new Map<string, ShippingOrderItem[]>()
+    const groups = new Map<string, { notice: PackingNotice; item?: PackingNoticeItem; sourceItemId?: string; labels: FabricLabel[] }>()
     built.forEach(({ label, sourceItemId }) => {
       const located = locateNoticeItem(sourceItemId)
       const notice = located?.notice ?? packingNotices.find((n) => n.id === updated.parentId)
       if (!notice) return
-      const sourceItem = located?.item
-      const product = resolveProduct(label.productId ?? sourceItem?.productId, label.productName)
-      const list = byNotice.get(notice.id) ?? []
-      list.push({
-        sourceItemId,
-        sourceNoticeId: notice.id,
-        customerProductName: sourceItem?.customerProductName,
-        roricaProductName: label.productName,
-        color: label.color,
-        rollCodes: [label.rollCode],
-        yard: label.length,
-        meter: Number(yardToMeter(label.length).toFixed(1)),
-        unitPrice: defaultShippingPrice(notice, sourceItem, product),
-        note: sourceItem?.note,
-      })
-      byNotice.set(notice.id, list)
+      const key = `${notice.id}|${sourceItemId ?? ''}|${label.productName}|${label.color}`
+      const group = groups.get(key) ?? { notice, item: located?.item, sourceItemId, labels: [] }
+      group.labels.push(label)
+      groups.set(key, group)
     })
-    byNotice.forEach((items, noticeId) => {
-      const notice = packingNotices.find((n) => n.id === noticeId)!
-      autoCreateOrAppendShippingOrder(noticeId, notice.customerId, items)
+    groups.forEach(({ notice, item: sourceItem, sourceItemId, labels }) => {
+      const first = labels[0]
+      const yard = Number(labels.reduce((sum, l) => sum + rollYard(l), 0).toFixed(2))
+
+      // 預留給這張表1：同一項明細已有預留（分批入庫）就併進去，否則新建
+      if (sourceItem) {
+        const resIdx = stockReservations.findIndex((r) => r.packingNoticeItemId === sourceItem.id && r.status === '預留中')
+        if (resIdx !== -1) {
+          const r = stockReservations[resIdx]
+          stockReservations[resIdx] = {
+            ...r,
+            rollCodes: [...new Set([...r.rollCodes, ...labels.map((l) => l.rollCode)])],
+            qty: Number((r.qty + yard).toFixed(2)),
+          }
+        } else {
+          reserveRollsForItem(notice, sourceItem, labels, undefined, false)
+        }
+      }
+
+      const product = resolveProduct(first.productId ?? sourceItem?.productId, first.productName)
+      autoCreateOrAppendShippingOrder(
+        notice.id,
+        notice.customerId,
+        labels.map((label) => {
+          const rollLength = Number(rollYard(label).toFixed(2))
+          return {
+            sourceItemId,
+            sourceNoticeId: notice.id,
+            customerProductName: sourceItem?.customerProductName,
+            roricaProductName: label.productName,
+            color: label.color,
+            rollCodes: [],
+            yard: rollLength,
+            meter: Number(yardToMeter(rollLength).toFixed(1)),
+            unitPrice: defaultShippingPrice(notice, sourceItem, product),
+            note: sourceItem?.note,
+          }
+        }),
+      )
     })
   }
 
@@ -3990,6 +4028,50 @@ export function rejectShippingOrder(id: string, reason: string): Promise<Shippin
   return delay(shippingOrders[idx])
 }
 
+/**
+ * 預留改掛到實際出貨的布卷：表8 不預帶預留的捲號，倉管出貨時掃到哪一卷就出哪一卷。
+ * 出的不是原本預留的捲時，把預留換過去——實際出的捲加進預留（剩料照決策170 鎖給這張表1），
+ * 原本預留但沒用到的捲放回可用庫存。只出了一部分時，沒用到的捲先留到夠涵蓋還沒出的量為止。
+ * 出的都是原本預留的捲時不動預留。
+ */
+function rebindReservationToShippedRolls(
+  noticeId: string,
+  item: PackingNoticeItem,
+  shippedCodes: string[],
+  fullyShipped: boolean,
+): void {
+  const idx = stockReservations.findIndex((r) => r.packingNoticeItemId === item.id && r.status === '預留中')
+  if (idx === -1) return
+  const reservation = stockReservations[idx]
+  const swappedIn = [...new Set(shippedCodes)].filter(
+    (code) => !reservation.rollCodes.includes(code) && !isRollReserved(code, stockReservations),
+  )
+  if (swappedIn.length === 0) return
+
+  const lengthOf = (code: string) => {
+    const label = fabricLabels.find((l) => l.rollCode === code)
+    return label ? rollYard(label) : 0
+  }
+  /** 這張表1 出過貨的捲（含這一次）：算「已經用到」，不放回 */
+  const usedByNotice = (code: string) =>
+    shippedCodes.includes(code) ||
+    Boolean(fabricLabels.find((l) => l.rollCode === code)?.shipments?.some((s) => s.noticeId === noticeId))
+  const used = reservation.rollCodes.filter(usedByNotice)
+  const unused = reservation.rollCodes.filter((code) => !usedByNotice(code))
+
+  const kept: string[] = []
+  if (!fullyShipped) {
+    const outstanding = item.yard - noticeItemShippedYard(noticeId, item, shippingOrders)
+    let covered = [...used, ...swappedIn].reduce((sum, code) => sum + lengthOf(code), 0)
+    unused.forEach((code) => {
+      if (covered >= outstanding - 1e-6) return
+      kept.push(code)
+      covered += lengthOf(code)
+    })
+  }
+  stockReservations[idx] = { ...reservation, rollCodes: [...used, ...kept, ...swappedIn] }
+}
+
 export function completeShippingOrder(id: string): Promise<ShippingOrder> {
   const idx = shippingOrders.findIndex((s) => s.id === id)
   if (idx === -1) throw new Error(`出貨單 ${id} 不存在`)
@@ -4023,6 +4105,8 @@ export function completeShippingOrder(id: string): Promise<ShippingOrder> {
 
   const now = dayjs().toISOString()
 
+  /** 這次出貨各表1 明細實際扣到的捲號，供預留改掛使用 */
+  const shippedRollsByItem = new Map<string, string[]>()
   updated.items.forEach((item) => {
     let remaining = item.yard
     const spliced = item.rollCodes.length > 1
@@ -4032,6 +4116,9 @@ export function completeShippingOrder(id: string): Promise<ShippingOrder> {
       if (labelIdx === -1) return
       const label = fabricLabels[labelIdx]
       const deducted = Math.min(label.length, remaining)
+      if (item.sourceItemId && deducted > 0) {
+        shippedRollsByItem.set(item.sourceItemId, [...(shippedRollsByItem.get(item.sourceItemId) ?? []), rollCode])
+      }
       const afterLength = Number((label.length - deducted).toFixed(2))
       remaining = Number((remaining - deducted).toFixed(2))
       fabricLabels[labelIdx] = {
@@ -4070,7 +4157,9 @@ export function completeShippingOrder(id: string): Promise<ShippingOrder> {
       // 布卷剩下的長度仍整捲鎖給這張表1（決策170），等表1 結案才放出
       notice.items.forEach((item) => {
         if (!updated.items.some((line) => line.sourceItemId === item.id)) return
-        if (!isNoticeItemFullyShipped(notice.id, item, notice.tolerance, shippingOrders)) return
+        const fullyShipped = isNoticeItemFullyShipped(notice.id, item, notice.tolerance, shippingOrders)
+        rebindReservationToShippedRolls(notice.id, item, shippedRollsByItem.get(item.id) ?? [], fullyShipped)
+        if (!fullyShipped) return
         stockReservations.forEach((r, i) => {
           if (r.packingNoticeItemId === item.id && r.status === '預留中') {
             stockReservations[i] = { ...r, status: '已轉出貨', holding: true }

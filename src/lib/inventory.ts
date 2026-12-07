@@ -21,13 +21,17 @@ export function reservationExpiresAt(createdAt: string | Date | Dayjs) {
 }
 
 /** 庫存預留是否已逾 14 天效期未出貨 */
-export function isReservationExpired(reservation: Pick<StockReservation, 'status' | 'expiresAt'>): boolean {
+export function isReservationExpired(
+  reservation: Pick<StockReservation, 'status' | 'expiresAt' | 'pendingEffective'>,
+): boolean {
   if (reservation.status !== '預留中') return false
+  // 表1 還沒生效：效期尚未起算，不會逾期
+  if (reservation.pendingEffective) return false
   return dayjs().isAfter(dayjs(reservation.expiresAt))
 }
 
 /** 顯示用「有效狀態」：逾期未出貨的預留，畫面上呈現為已釋放（時效到自動釋放，不允許人工強制超賣覆蓋） */
-export function effectiveReservationStatus(reservation: Pick<StockReservation, 'status' | 'expiresAt'>): StockReservation['status'] {
+export function effectiveReservationStatus(reservation: Pick<StockReservation, 'status' | 'expiresAt' | 'pendingEffective'>): StockReservation['status'] {
   return isReservationExpired(reservation) ? '已釋放' : reservation.status
 }
 
@@ -37,7 +41,7 @@ export function isReservationHolding(reservation: Pick<StockReservation, 'status
 }
 
 /** 這筆預留是否仍鎖著它的布卷：有效（未釋放、未逾期）的預留中，或出完後的剩料保留 */
-export function isReservationLocking(reservation: Pick<StockReservation, 'status' | 'expiresAt' | 'holding'>): boolean {
+export function isReservationLocking(reservation: Pick<StockReservation, 'status' | 'expiresAt' | 'holding' | 'pendingEffective'>): boolean {
   return effectiveReservationStatus(reservation) === '預留中' || isReservationHolding(reservation)
 }
 

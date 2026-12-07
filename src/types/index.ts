@@ -641,6 +641,11 @@ export interface StockReservation {
   status: StockReservationStatus
   createdAt: string
   expiresAt: string
+  /**
+   * 效期尚未起算：預留在表1 草稿建立的當下就發生，但 14 天從表1 轉「生效」那天才起算。
+   * 為 true 時不會逾期釋放，expiresAt 只是佔位值；表1 生效時改寫 expiresAt 並拿掉此旗標。
+   */
+  pendingEffective?: boolean
   releasedAt?: string
   /**
    * 剩料保留（決策170）：該列出完、預留轉「已轉出貨」後，布卷剩下的長度仍整捲鎖給這張表1，
