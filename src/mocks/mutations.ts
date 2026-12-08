@@ -2185,6 +2185,16 @@ export function submitDyeRequestColorSample(id: string, result: '通過' | '不�
   const idx = dyeRequests.findIndex((d) => d.id === id)
   if (idx === -1) throw new Error(`打色通知單 ${id} 不存在`)
   const current = dyeRequests[idx]
+  // 通過即結案、色號清單隨之鎖定，之後無法再補填；色樣編號沒填齊就通過，染單與歷史色號都回填不到
+  if (result === '通過') {
+    if (current.colors.length === 0) throw new Error('色號清單沒有任何顏色，請先新增色號並儲存，再登記通過')
+    const missing = current.colors.filter((c) => !c.sampleCode)
+    if (missing.length > 0) {
+      throw new Error(
+        `尚有色號未填色樣編號（${missing.map((c) => c.color || '未命名').join('、')}），請先填寫並按「儲存色號清單」，再登記通過`,
+      )
+    }
+  }
   const submission = {
     id: `${current.id}-SAMPLE${(current.colorSampleSubmissions?.length ?? 0) + 1}`,
     submittedAt: dayjs().toISOString(),

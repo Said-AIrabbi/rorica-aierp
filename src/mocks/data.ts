@@ -980,7 +980,23 @@ export const abnormalNotices: AbnormalNotice[] = abnormalSourceOrders.flatMap((s
       },
       batchDefectRollCodes: batchDefectLabels.map((l) => l.rollCode),
       returnedRolls: [
-        { rollCode: item.rollCodes[0], yard: returnYard, verdict: '待複核' },
+        // 退回的條碼必須是布卷資料裡真的存在的那一捲，否則複核良品時查不到條碼無法復活。
+        // 出貨單種子上的示範捲號不保證對得到布卷，故改從同品名同色的布卷挑；挑不到就當作客戶端條碼遺失
+        {
+          rollCode: fabricLabels
+            .filter(
+              (l) =>
+                l.productName === item.roricaProductName &&
+                l.color === item.color &&
+                l.status !== '已終止' &&
+                !batchDefectLabels.some((d) => d.id === l.id),
+            )
+            // 優先挑沒被庫存預留占用的捲
+            .sort((a, b) => Number(reservedRollCodes.has(a.rollCode)) - Number(reservedRollCodes.has(b.rollCode)))[0]
+            ?.rollCode,
+          yard: returnYard,
+          verdict: '待複核',
+        },
       ],
       productionReply: '已請染整廠回覆手感異常原因，退回布另行複核良品／瑕疵。',
       processedAt: noticeDate.add(2, 'day').toISOString(),
