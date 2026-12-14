@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertTriangle, Eye, Printer, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -10,6 +10,8 @@ export interface PrintSheetOption {
   /** 列印按鈕文字，如「列印單據」「列印嘜頭」 */
   label: string
   sheet: ReactNode
+  /** 並排對照預覽時，顯示在該版面上方的標題，如「中文版」 */
+  previewTitle?: string
 }
 
 /**
@@ -21,6 +23,9 @@ export interface PrintSheetOption {
  * 若只是就地顯示，內容會落在整個系統畫面下方，使用者得往下捲很久才看得到，形同沒作用。
  * 一張單據可有多種列印輸出（如入庫單與其布卷標籤）：預覽時全部一起顯示供確認格式，
  * 實際列印時只輸出被按下的那一份，避免一次印出全部。
+ *
+ * compare：同一份單據的不同語言版本（PI、表2 訂購單的中文版／英文版）預覽時左右並排，
+ * 方便逐欄對照；畫面不夠寬時整組等比例縮小，讓每一版都能完整看到。只影響預覽，列印不受影響。
  */
 export function PrintActions({
   sheets,
@@ -29,9 +34,11 @@ export function PrintActions({
    * 傳了才會檢查；對內單據不需要傳。
    */
   outboundDoc,
+  compare = false,
 }: {
   sheets: PrintSheetOption[]
   outboundDoc?: string
+  compare?: boolean
 }) {
   const { account } = useCurrentAccount()
   /**
@@ -56,6 +63,30 @@ export function PrintActions({
     container.classList.toggle('pr-preview', preview)
     return () => container.classList.remove('pr-preview')
   }, [container, preview])
+
+  /*
+   * 並排對照的縮放比例：依預覽區寬度計算，讓所有版面並排後仍完整放得下。
+   * 必須排在上面切換 pr-preview 的 effect 之後——切換前 #print-root 是 display:none，量不到寬度。
+   */
+  const compareRef = useRef<HTMLDivElement>(null)
+  const [compareScale, setCompareScale] = useState(1)
+  useEffect(() => {
+    if (!preview || !compare || !container) return
+    const fit = () => {
+      const el = compareRef.current
+      if (!el) return
+      // 先還原為原尺寸再量寬度，否則量到的是縮放後的寬
+      el.style.zoom = '1'
+      const natural = el.scrollWidth
+      const available = container.clientWidth
+      const next = natural > available ? Math.max(0.4, available / natural) : 1
+      el.style.zoom = String(next)
+      setCompareScale(next)
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [preview, compare, container, sheets.length])
 
   // 預覽為全畫面覆蓋層，比照對話框慣例支援 Esc 關閉
   useEffect(() => {
@@ -110,7 +141,13 @@ export function PrintActions({
               <div className="pr-preview-bar">
                 <div className="pr-preview-bar-text">
                   <strong>列印版面預覽</strong>
-                  <span>以下為實際列印出來的樣子（依真實紙張尺寸呈現），僅供確認格式</span>
+                  <span>
+                    {compare
+                      ? compareScale < 1
+                        ? `各版本左右並排供對照；為完整呈現已縮小為 ${Math.round(compareScale * 100)}%，實際列印為原尺寸`
+                        : '各版本左右並排供對照（依真實紙張尺寸呈現）'
+                      : '以下為實際列印出來的樣子（依真實紙張尺寸呈現），僅供確認格式'}
+                  </span>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   {sheets.map((sheet) => (
@@ -123,9 +160,18 @@ export function PrintActions({
                   </Button>
                 </div>
               </div>
-              {sheets.map((s) => (
-                <Fragment key={s.key}>{s.sheet}</Fragment>
-              ))}
+              {compare ? (
+                <div className="pr-preview-compare" ref={compareRef}>
+                  {sheets.map((s) => (
+                    <div key={s.key} className="pr-preview-compare-col">
+                      {s.previewTitle && <div className="pr-preview-compare-title">{s.previewTitle}</div>}
+                      {s.sheet}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                sheets.map((s) => <Fragment key={s.key}>{s.sheet}</Fragment>)
+              )}
             </>
           ) : (
             active.sheet

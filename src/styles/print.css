@@ -90,6 +90,42 @@
   }
 }
 
+/* 並排對照預覽（中文版／英文版）：只在畫面上，列印時還原為一般文件流 */
+.pr-preview-compare {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 24px;
+  width: max-content;
+  min-width: 100%;
+  padding: 0 16px;
+  box-sizing: border-box;
+}
+
+.pr-preview-compare-col {
+  flex: none;
+}
+
+.pr-preview-compare-title {
+  margin-bottom: 8px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+@media print {
+  .pr-preview-compare {
+    display: block;
+    zoom: 1 !important;
+    width: auto;
+    padding: 0;
+  }
+  .pr-preview-compare-title {
+    display: none;
+  }
+}
+
 /* ---------- 紙張 ----------
    字級（決策155，2026/10/20）：A4 單據的所有字級一律比原本大 2pt（內文 10→12pt、明細 9→11pt…），
    原本一頁印得完的單據不得因此變成兩頁——為此收緊了部分留白，見各處註記。
@@ -350,6 +386,18 @@
   border-bottom: 0.5pt solid #000;
   padding: 1mm 2mm 9mm;
   font-size: 10pt;
+}
+
+/*
+ * PI、表2 訂購單、表3、染整單的簽名欄加高為 1.5 倍（2026/12/14）：
+ * 原格高約 14.7mm（實測），改為固定 22mm。
+ * 用固定格高而非加大下留白：英文版標題較長會折成兩行，若靠留白撐高，
+ * 英文版會比中文版高；固定格高則中英文一樣高，標題折行只是佔用一點簽名空間。
+ */
+.pr-signatures-tall .pr-signature-cell {
+  box-sizing: border-box;
+  height: 22mm;
+  padding-bottom: 1mm;
 }
 
 /* ---------- 頁尾 ---------- */

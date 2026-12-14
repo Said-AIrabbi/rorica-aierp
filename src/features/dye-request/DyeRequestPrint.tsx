@@ -36,6 +36,7 @@ export function DyeRequestPrint({ request }: { request: DyeRequest }) {
       date={request.requestDate}
       meta={meta}
       signatures={VENDOR_SIGNATURE_LABELS}
+      tallSignatures
       footNote="色樣編號由染整廠打色後填寫，並於下方空白處黏貼實體色樣布。"
     >
       <PrintSection title="備註">

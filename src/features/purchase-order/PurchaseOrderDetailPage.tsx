@@ -10,6 +10,7 @@ import { DetailField, DetailGrid } from '@/components/shared/DetailField'
 import { StatusBadge } from '@/components/shared/StatusBadge'
 import { PrintActions } from '@/components/print/PrintActions'
 import { PurchaseOrderPrint } from './PurchaseOrderPrint'
+import { PRINT_LANGS, PRINT_LANG_LABELS } from '@/lib/print-lang'
 import { AddNoticeItemsToPurchaseDialog } from './AddNoticeItemsToPurchaseDialog'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -42,14 +43,17 @@ import { colorRatioText,
   draftApprovalState,
   effectivePurchaseOrderStatus,
   freezeDate,
+  inDyeQtyFromShrinkage,
   isPurchaseOrderEditable,
   isPurchaseOrderOverdue,
   isPurchaseOrderReadyToTriggerFulfillment,
   PURCHASE_ORDER_OVERDUE_DAYS,
+  purchaseItemDyePlan,
   purchaseItemNoticeId,
   purchaseOrderDyeOrders,
   purchaseOrderNoticeIds,
   purchaseOrderReceipts,
+  recommendedShrinkage,
 } from '@/lib/workflow'
 import type { PurchaseOrder } from '@/types'
 import { useCurrentAccount } from '@/lib/current-account-context'
@@ -86,8 +90,21 @@ export function PurchaseOrderDetailPage() {
   const [draftVendorNames, setDraftVendorNames] = useState<Record<string, string>>({})
   /** 明細顏色（2026-11-30）：草稿可手填，隨同一顆儲存鍵寫入；簽核送出時記進產品主檔歷史色號 */
   const [draftColors, setDraftColors] = useState<Record<string, string>>({})
+  /**
+   * 明細預期縮率（%）與指染數量（碼）（2026/12/14）：胚布＋委外染整時才有。訂購單先算好，表4 照帶不重算。
+   * 沒存過、使用者也沒動過的列跟著推薦值走（換染整廠就重新推薦）；動過或存過的列不蓋掉。
+   */
+  const [draftShrink, setDraftShrink] = useState<Record<string, string>>({})
+  const [draftInDye, setDraftInDye] = useState<Record<string, string>>({})
+  const dyePlanTouched = useRef<Set<string>>(new Set())
   /** 上面幾份明細草稿屬於哪一張單：換單據時整份重帶，同一張單只增減列 */
   const draftOrderId = useRef<string | null>(null)
+
+  /** 縮率推薦值（決策160）：同一產品＋同一染整廠的實績平均；查不到回傳 undefined（由呼叫端退回 5%） */
+  const productOfItem = (item: PurchaseOrder['items'][number]) =>
+    products.find((p) => p.id === item.productId) ?? products.find((p) => p.productName === item.roricaProductName)
+  const recommendedPctOf = (item: PurchaseOrder['items'][number], dyeVendorId: string | undefined) =>
+    recommendedShrinkage(productOfItem(item), dyeVendorId || undefined)?.pct
 
   // 草稿欄位一律由單據現值帶入：草稿可以分多次補齊，重新進頁面要看到上次存的內容
   useEffect(() => {
@@ -113,8 +130,37 @@ export function PurchaseOrderDetailPage() {
     setDraftUnitPrices((prev) => keep(prev, (i) => (i.unitPrice != null ? String(i.unitPrice) : ''), sameOrder))
     setDraftVendorNames((prev) => keep(prev, (i) => i.vendorProductName ?? '', sameOrder))
     setDraftColors((prev) => keep(prev, (i) => i.color ?? '', sameOrder))
+    if (!sameOrder) dyePlanTouched.current = new Set()
+    const plan = (i: PurchaseOrder['items'][number]) => purchaseItemDyePlan(i, recommendedPctOf(i, order.dyeVendorId))
+    setDraftShrink((prev) => keep(prev, (i) => String(plan(i).expectedShrinkagePct), sameOrder))
+    setDraftInDye((prev) => keep(prev, (i) => String(plan(i).inDyeQty), sameOrder))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order?.id, order?.items.length])
+
+  // 換染整廠或產品實績載入後：沒存過也沒動過的列改用新的推薦縮率，指染數量跟著重算
+  useEffect(() => {
+    if (!order || order.status !== '草稿') return
+    const auto = order.items.filter((i) => i.expectedShrinkagePct == null && !dyePlanTouched.current.has(i.id))
+    if (auto.length === 0) return
+    const plans = auto.map((i) => [i.id, purchaseItemDyePlan({ yard: i.yard }, recommendedPctOf(i, draftDyeVendorId))] as const)
+    setDraftShrink((prev) => ({ ...prev, ...Object.fromEntries(plans.map(([k, v]) => [k, String(v.expectedShrinkagePct)])) }))
+    setDraftInDye((prev) => ({ ...prev, ...Object.fromEntries(plans.map(([k, v]) => [k, String(v.inDyeQty)])) }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [order?.id, order?.items.length, draftDyeVendorId, products])
+
+  /** 改縮率即依數量（成品，碼）重算指染數量；直接改指染數量不回推縮率（與表4 相同）。輸入未完成時先不重算 */
+  const editShrink = (item: PurchaseOrder['items'][number], value: string) => {
+    dyePlanTouched.current.add(item.id)
+    setDraftShrink((prev) => ({ ...prev, [item.id]: value }))
+    const pct = Number(value)
+    if (value.trim() !== '' && Number.isFinite(pct) && pct >= 0 && pct < 100) {
+      setDraftInDye((prev) => ({ ...prev, [item.id]: String(inDyeQtyFromShrinkage(item.yard, pct)) }))
+    }
+  }
+  const editInDye = (itemId: string, value: string) => {
+    dyePlanTouched.current.add(itemId)
+    setDraftInDye((prev) => ({ ...prev, [itemId]: value }))
+  }
 
   /** 合併訂購（決策163）：被移空的草稿會刪除，提示使用者是哪幾張 */
   const addItemsMutation = useMutation({
@@ -153,6 +199,20 @@ export function PurchaseOrderDetailPage() {
   const draftPricePayload = () =>
     Object.fromEntries(
       Object.entries(draftUnitPrices).map(([k, v]) => [k, v.trim() === '' ? undefined : Number(v)]),
+    )
+
+  /**
+   * 縮率／指染數量只送「動過或存過」的列：只是顯示推薦值的列不寫進單據，換染整廠時才能跟著重新推薦；
+   * 送簽時資料層會把這些列依最後的染整廠補上推薦值寫定
+   */
+  const dyePlanPayload = (values: Record<string, string>) =>
+    Object.fromEntries(
+      (order?.items ?? [])
+        .filter((i) => dyePlanTouched.current.has(i.id) || i.expectedShrinkagePct != null || i.inDyeQty != null)
+        .map((i) => {
+          const v = values[i.id] ?? ''
+          return [i.id, v.trim() === '' ? undefined : Number(v)]
+        }),
     )
 
   const invalidateAll = async () => {
@@ -217,6 +277,8 @@ export function PurchaseOrderDetailPage() {
         itemUnitPrices: draftPricePayload(),
         itemVendorProductNames: draftVendorNames,
         itemColors: draftColors,
+        itemShrinkagePcts: dyePlanPayload(draftShrink),
+        itemInDyeQtys: dyePlanPayload(draftInDye),
       }),
     onSuccess: async (updated) => {
       await invalidateAll()
@@ -237,6 +299,8 @@ export function PurchaseOrderDetailPage() {
         itemUnitPrices: draftPricePayload(),
         itemVendorProductNames: draftVendorNames,
         itemColors: draftColors,
+        itemShrinkagePcts: dyePlanPayload(draftShrink),
+        itemInDyeQtys: dyePlanPayload(draftInDye),
       }),
     onSuccess: async (updated) => {
       await invalidateAll()
@@ -303,6 +367,12 @@ export function PurchaseOrderDetailPage() {
   /** 歷史色號以客戶為鍵：合併單各列用自己表1 的客戶 */
   const customerOfItem = (item: (typeof order.items)[number]) =>
     packingNotices.find((n) => n.id === purchaseItemNoticeId(order, item))?.customerId
+  /** 明細可編輯（與單價、廠商品名同一條件） */
+  const itemsEditable = order.status === '草稿' && canEditDraft
+  /** 縮率與指染數量兩欄：胚布＋委外染整才出現；可編輯時跟著畫面上尚未存檔的類型與開關走 */
+  const showDyePlan = itemsEditable
+    ? draftType === '胚布' && draftHasDyeVendor
+    : order.type === '胚布' && Boolean(order.hasDyeVendor)
 
   return (
     <div>
@@ -330,7 +400,17 @@ export function PurchaseOrderDetailPage() {
         actions={
           <>
             <StatusBadge status={displayStatus} className="text-sm" />
-            <PrintActions outboundDoc="表2 訂購單" sheets={[{ key: 'doc', label: '列印訂購單', sheet: <PurchaseOrderPrint order={order} /> }]} />
+            {/* 中文版、英文版分開列印（決策192，比照 PI） */}
+            <PrintActions
+              compare
+              outboundDoc="表2 訂購單"
+              sheets={PRINT_LANGS.map((lang) => ({
+                key: lang,
+                previewTitle: PRINT_LANG_LABELS[lang],
+                label: `列印訂購單（${PRINT_LANG_LABELS[lang]}）`,
+                sheet: <PurchaseOrderPrint order={order} lang={lang} />,
+              }))}
+            />
             {!editable && (
               <span className="inline-flex items-center gap-1 rounded-full bg-warning/10 px-2.5 py-1 text-xs font-medium text-warning">
                 <Lock className="h-3 w-3" /> 已凍結
@@ -586,6 +666,12 @@ export function PurchaseOrderDetailPage() {
       <Card className="mt-4">
         <CardHeader>
           <CardTitle className="text-base">明細（{order.items.length} 項）</CardTitle>
+          {showDyePlan && (
+            <p className="pt-1 text-xs text-muted-foreground">
+              預期縮率預設取同一產品在本單染整廠的縮率實績平均，沒有實績用 5%；指染數量＝數量（碼）÷（1－預期縮率），兩欄皆可手動修改。
+              建立染整單（表4）時原值帶入，表4 不再重算。
+            </p>
+          )}
           {canMerge && (
             <div className="pt-2">
               <Button type="button" variant="outline" size="sm" onClick={() => setAddOpen(true)}>
@@ -631,6 +717,8 @@ export function PurchaseOrderDetailPage() {
                   <TableHead>廠商品名</TableHead>
                   <TableHead>顏色</TableHead>
                   <TableHead className="text-right">數量 ({itemUnit})</TableHead>
+                  {showDyePlan && <TableHead className="text-right">預期縮率</TableHead>}
+                  {showDyePlan && <TableHead className="text-right">指染數量 (Y)</TableHead>}
                   <TableHead>色號查詢</TableHead>
                   <TableHead>包裝方式</TableHead>
                   <TableHead className="text-right">定碼長度</TableHead>
@@ -700,6 +788,46 @@ export function PurchaseOrderDetailPage() {
                     <TableCell className="text-right">
                       <BasisQty yard={item.yard} meter={item.meter} unit={itemUnit} />
                     </TableCell>
+                    {/*
+                      預期縮率 → 指染數量（2026/12/14，同表4 決策159）：指染數量＝數量（成品，碼）÷（1－預期縮率）。
+                      改縮率即重算指染數量，直接改指染數量不回推。表4 由本單建立時原值帶入、不再重算
+                    */}
+                    {showDyePlan && (
+                      <TableCell className="text-right">
+                        {itemsEditable ? (
+                          <div className="flex items-center justify-end gap-1">
+                            <Input
+                              type="number"
+                              step="0.1"
+                              min="0"
+                              max="99.9"
+                              className="w-16 text-right"
+                              value={draftShrink[item.id] ?? ''}
+                              onChange={(e) => editShrink(item, e.target.value)}
+                            />
+                            <span className="text-xs text-muted-foreground">%</span>
+                          </div>
+                        ) : (
+                          `${formatNumber(purchaseItemDyePlan(item, recommendedPctOf(item, order.dyeVendorId)).expectedShrinkagePct, 1)}%`
+                        )}
+                      </TableCell>
+                    )}
+                    {showDyePlan && (
+                      <TableCell className="text-right">
+                        {itemsEditable ? (
+                          <Input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            className="w-24 text-right"
+                            value={draftInDye[item.id] ?? ''}
+                            onChange={(e) => editInDye(item.id, e.target.value)}
+                          />
+                        ) : (
+                          formatNumber(purchaseItemDyePlan(item, recommendedPctOf(item, order.dyeVendorId)).inDyeQty, 1)
+                        )}
+                      </TableCell>
+                    )}
                     <TableCell>
                       {/* 本單已指定染整廠時即為完整四鍵查詢，結論確定；未指定則仍為「視染整廠而定」 */}
                       <ColorLookupBadge

@@ -60,6 +60,8 @@ export function FabricLabelListPage() {
       },
       { id: 'width', header: '幅寬', accessorFn: (row) => `${row.width}"` },
       { id: 'batchCode', header: '批', accessorFn: (row) => row.batchCode ?? '-' },
+      // 倉儲版號（2026/12/14）：只在系統內查詢用，不印在實體標籤上；搜尋框也找得到
+      { id: 'storagePalletNo', header: '倉儲版號', accessorFn: (row) => row.storagePalletNo ?? '-' },
       // 長度以該捲入庫時實際量測的單位為主值，另一單位標 ≈ 為換算值
       { id: 'length', header: '長度（實測單位為主）', accessorFn: (row) => rollLengthText(row.length, row.unit) },
       // 出貨次數（決策166）：部分出貨不再改狀態，出過幾次看這一欄
@@ -98,7 +100,7 @@ export function FabricLabelListPage() {
       <DataTable
         columns={columns}
         data={data}
-        searchPlaceholder="搜尋條碼、入庫單..."
+        searchPlaceholder="搜尋條碼、入庫單、倉儲版號..."
         onRowClick={(row) => navigate(`/fabric-label/${row.id}`)}
         emptyText={isLoading ? '載入中...' : '目前沒有入庫條碼紀錄'}
       />

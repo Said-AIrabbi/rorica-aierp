@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from 'react'
 import { companyProfile } from '@/mocks/data'
 import { formatDate } from '@/lib/dates'
+import type { PrintLang } from '@/lib/print-lang'
 
 /**
  * 單據列印版面共用元件。
@@ -30,12 +31,19 @@ interface PrintSheetProps {
   children?: ReactNode
   /** 底部簽名欄標題；省略則不印簽名區 */
   signatures?: readonly string[]
+  /** 簽名欄加高為 1.5 倍（PI、表2 訂購單、表3、染整單；2026/12/14） */
+  tallSignatures?: boolean
   /** 頁尾左側附註，例如「本單請於 2 日內簽名回傳」 */
   footNote?: ReactNode
   /** 紙張變體：布卷標籤為標籤紙尺寸，其餘單據皆為 A4 */
   variant?: 'a4' | 'label'
   /** 抬頭印哪組聯絡資訊：表1 與 PI 為公司，表2～表9 為工廠（預設） */
   contact?: 'company' | 'factory'
+  /**
+   * 抬頭與頁尾的語言（決策192，PI 與表2）：中文版只印中文、英文版只印英文。
+   * 省略時維持原本的寫法（中英公司名並列），其他單據不受影響。
+   */
+  lang?: PrintLang
 }
 
 export function PrintSheet({
@@ -47,9 +55,11 @@ export function PrintSheet({
   meta,
   children,
   signatures,
+  tallSignatures = false,
   footNote,
   variant = 'a4',
   contact = 'factory',
+  lang,
 }: PrintSheetProps) {
   const variantClass = variant === 'label' ? ' pr-label-sheet' : ''
   // 工廠地址未設定時三欄一起退回公司，避免印出工廠地址配公司電話的混搭
@@ -62,21 +72,51 @@ export function PrintSheet({
       <header className="pr-head">
         <div>
           {/* 抬頭取自系統設定的公司資訊（決策136）：那裡改了，所有單據的紙本跟著改 */}
-          <div className="pr-head-company">{companyProfile.name}</div>
-          <div className="pr-head-company-en">{companyProfile.nameEn}</div>
-          <div className="pr-head-contact">
-            統一編號 {companyProfile.taxId}　{address}
-            <br />
-            TEL {phone}
-            {/* 傳真未提供時整段不印，避免紙上出現空的 FAX 欄位 */}
-            {fax && `　FAX ${fax}`}
-          </div>
+          {lang === 'en' ? (
+            // 英文版一律印公司的英文地址（工廠只有中文地址）；沒填英文地址時退回中文
+            <>
+              <div className="pr-head-company">{companyProfile.nameEn}</div>
+              <div className="pr-head-contact">
+                Tax ID No. {companyProfile.taxId}　{companyProfile.addressEn || companyProfile.address}
+                <br />
+                TEL {companyProfile.phone}
+                {companyProfile.fax && `　FAX ${companyProfile.fax}`}
+              </div>
+            </>
+          ) : lang === 'zh' ? (
+            <>
+              <div className="pr-head-company">{companyProfile.name}</div>
+              <div className="pr-head-contact">
+                統一編號 {companyProfile.taxId}　{address}
+                <br />
+                電話 {phone}
+                {fax && `　傳真 ${fax}`}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="pr-head-company">{companyProfile.name}</div>
+              <div className="pr-head-company-en">{companyProfile.nameEn}</div>
+              <div className="pr-head-contact">
+                統一編號 {companyProfile.taxId}　{address}
+                <br />
+                TEL {phone}
+                {/* 傳真未提供時整段不印，避免紙上出現空的 FAX 欄位 */}
+                {fax && `　FAX ${fax}`}
+              </div>
+            </>
+          )}
         </div>
         <div className="pr-head-right">
           <div className="pr-head-form-code">{formCode}</div>
           <div className="pr-head-title">{title}</div>
           {!hideHeadDocNo && <div className="pr-head-docno">{docNo}</div>}
-          {date && <div className="pr-head-contact">日期：{formatDate(date)}</div>}
+          {date && (
+            <div className="pr-head-contact">
+              {lang === 'en' ? 'DATE: ' : '日期：'}
+              {formatDate(date)}
+            </div>
+          )}
         </div>
       </header>
 
@@ -84,12 +124,12 @@ export function PrintSheet({
 
       {children}
 
-      {signatures && signatures.length > 0 && <PrintSignatures labels={signatures} />}
+      {signatures && signatures.length > 0 && <PrintSignatures labels={signatures} tall={tallSignatures} />}
 
       <footer className="pr-foot">
         <span>{footNote}</span>
         <span>
-          {docNo}　列印日期 {formatDate(new Date())}
+          {docNo}　{lang === 'en' ? 'PRINTED' : '列印日期'} {formatDate(new Date())}
         </span>
       </footer>
     </section>
@@ -207,9 +247,9 @@ export function PrintTable<T>({
   )
 }
 
-export function PrintSignatures({ labels }: { labels: readonly string[] }) {
+export function PrintSignatures({ labels, tall = false }: { labels: readonly string[]; tall?: boolean }) {
   return (
-    <div className="pr-signatures" style={{ gridTemplateColumns: `repeat(${labels.length}, 1fr)` }}>
+    <div className={tall ? 'pr-signatures pr-signatures-tall' : 'pr-signatures'} style={{ gridTemplateColumns: `repeat(${labels.length}, 1fr)` }}>
       {labels.map((label) => (
         <div key={label} className="pr-signature-cell">
           {label}

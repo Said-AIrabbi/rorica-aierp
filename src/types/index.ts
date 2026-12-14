@@ -731,6 +731,14 @@ export interface PurchaseOrderItem {
   processingMethod?: ProcessingMethod
   processingMethodNote?: string
   unitPrice?: number
+  /**
+   * 預期縮率（%）與指染數量（碼）（2026/12/14）：僅「胚布＋委外染整」的訂購單使用，與表4 同名欄位同一算法——
+   * 指染數量＝數量（成品，碼）÷（1－預期縮率），縮率預設取同一產品＋同一染整廠的實績平均，沒有實績用 5%。
+   * 訂購單先算好，表4 由本單建立時原值帶入、不再重算（表4 上仍可手動修改）。
+   * 未記錄者（舊單或尚未存檔）由 purchaseItemDyePlan() 依推薦值推算；送簽時寫定。
+   */
+  expectedShrinkagePct?: number
+  inDyeQty?: number
   /** 明細備註：唯讀，帶入自包裝單 */
   note?: string
 }
@@ -1003,6 +1011,11 @@ export interface GoodsReceiptRoll {
   sourceItemId?: string
   /** 批號：廠商單據上的批次號（可能兩組代碼並列，如「批3 P017」），OCR 帶入或人工補填 */
   batchCode?: string
+  /**
+   * 倉儲版號（2026/12/14）：這一卷放在倉庫哪一板。**必填**——複核與完成入庫時每一卷都要有；
+   * 草稿可先留空。完成入庫時帶進產生的布卷資料（FabricLabel.storagePalletNo），不印在實體標籤上。
+   */
+  storagePalletNo?: string
   /** 碼數 (Y) */
   length: number
   /** 米數 (M)：不論出貨、入庫或樣品，一律同時記錄Yard與Meter雙單位 */
@@ -1095,6 +1108,11 @@ export interface FabricLabel {
   width: number
   /** 批：批次號，可能為兩組代碼並列，如「批3、P017」 */
   batchCode?: string
+  /**
+   * 倉儲版號（2026/12/14）：這捲布放在倉庫哪一板，手動輸入、非必填，只在系統內查詢用，
+   * **不印在實體標籤上**。分割出來的新捲沿用原捲的版號，合併後的新捲沿用目前這捲（第一捲）的版號，之後可在「編輯布卷資料」修改。
+   */
+  storagePalletNo?: string
   /** 長度（碼），非固定不變，異動時見 lengthHistory；長度雙單位（Yard/Meter）同時列印，Meter由 lib/units 換算顯示 */
   length: number
   unit: 'Yard' | 'Meter'

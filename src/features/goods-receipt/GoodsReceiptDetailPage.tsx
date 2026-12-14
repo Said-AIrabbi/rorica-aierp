@@ -67,6 +67,9 @@ export function GoodsReceiptDetailPage() {
   const itemUnit = packingNotices.find((n) => n.id === receipt?.parentId)?.itemUnit ?? 'Yard'
 
   const [rolls, setRolls] = useState<GoodsReceiptRoll[]>([])
+  /** 批次指定倉儲版號（2026/12/14）：勾選的布卷列（以列索引記），輸入一個版號一次套用 */
+  const [palletSelected, setPalletSelected] = useState<Set<number>>(new Set())
+  const [palletInput, setPalletInput] = useState('')
   const [pledgedQty, setPledgedQty] = useState('')
   /** 用途草稿：選了不會立刻寫入，按「儲存用途」才生效 */
   const [purposeDraft, setPurposeDraft] = useState('')
@@ -237,6 +240,29 @@ export function GoodsReceiptDetailPage() {
     .sort((a, b) => a.rollCode.localeCompare(b.rollCode))
   const isOutsourced = receipt.source === '委外加工'
   const pendingReviewCount = rolls.filter((r) => r.ocrConfidence === '低' && !r.reviewed).length
+  const missingPalletCount = rolls.filter((r) => !r.storagePalletNo?.trim()).length
+  const allPalletSelected = rolls.length > 0 && palletSelected.size === rolls.length
+  const togglePalletRow = (index: number, on: boolean) =>
+    setPalletSelected((prev) => {
+      const next = new Set(prev)
+      if (on) next.add(index)
+      else next.delete(index)
+      return next
+    })
+  /** 依對應表1明細勾選：同一品名／顏色的布卷通常放同一板；空字串代表「依數量自動配額」的列 */
+  const selectRowsBySourceItem = (sourceItemId: string) =>
+    setPalletSelected(new Set(rolls.flatMap((r, i) => ((r.sourceItemId ?? '') === sourceItemId ? [i] : []))))
+  const applyPallet = () => {
+    const value = palletInput.trim()
+    if (!value) return toast.error('請先輸入倉儲版號')
+    if (palletSelected.size === 0) return toast.error('請先勾選要套用的布卷')
+    const replaced = rolls.filter((r, i) => palletSelected.has(i) && r.storagePalletNo?.trim() && r.storagePalletNo.trim() !== value).length
+    setRolls((prev) => prev.map((r, i) => (palletSelected.has(i) ? { ...r, storagePalletNo: value } : r)))
+    toast.success(
+      `已將 ${palletSelected.size} 卷的倉儲版號設為 ${value}${replaced > 0 ? `（其中 ${replaced} 卷原本是其他版號）` : ''}；記得儲存布卷明細`,
+    )
+    setPalletSelected(new Set())
+  }
 
   function updateRoll(index: number, patch: Partial<GoodsReceiptRoll>) {
     setRolls((prev) =>
@@ -510,6 +536,9 @@ export function GoodsReceiptDetailPage() {
             {pendingReviewCount > 0 && (
               <p className="mt-1 text-xs text-warning">{pendingReviewCount} 個欄位待人工複核</p>
             )}
+            {missingPalletCount > 0 && (
+              <p className="mt-1 text-xs text-destructive">{missingPalletCount} 卷未填倉儲版號（必填，複核前須填齊）</p>
+            )}
           </div>
           {editable && (
             <Button
@@ -519,7 +548,7 @@ export function GoodsReceiptDetailPage() {
               onClick={() =>
                 setRolls((prev) => [
                   ...prev,
-                  { rollNo: String(prev.length + 1), batchCode: '', length: 0, meter: 0, weight: 0, ocrConfidence: '人工輸入', reviewed: true },
+                  { rollNo: String(prev.length + 1), batchCode: '', storagePalletNo: '', length: 0, meter: 0, weight: 0, ocrConfidence: '人工輸入', reviewed: true },
                 ])
               }
             >
@@ -528,13 +557,71 @@ export function GoodsReceiptDetailPage() {
           )}
         </CardHeader>
         <CardContent className="px-0">
+          {/*
+            批次指定倉儲版號（2026/12/14）：一次入庫很多捲時，勾選要放同一板的布卷（可全選、或依對應表1明細勾選），
+            輸入版號一次套用；個別布卷仍可在下方表格直接改。套用只改畫面，按「儲存布卷明細」或複核時才寫入
+          */}
+          {editable && rolls.length > 0 && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 border-y border-border bg-muted/40 px-4 py-2 text-sm">
+              <span className="font-medium">批次指定倉儲版號</span>
+              <select
+                className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+                value=""
+                onChange={(e) => {
+                  if (e.target.value === '__all') setPalletSelected(new Set(rolls.map((_, i) => i)))
+                  else if (e.target.value === '__missing')
+                    setPalletSelected(new Set(rolls.flatMap((r, i) => (r.storagePalletNo?.trim() ? [] : [i]))))
+                  else if (e.target.value === '__none') setPalletSelected(new Set())
+                  else selectRowsBySourceItem(e.target.value === '__auto' ? '' : e.target.value)
+                }}
+              >
+                <option value="">快速勾選…</option>
+                <option value="__all">全部布卷</option>
+                <option value="__missing">尚未填版號的布卷</option>
+                {sourceItems.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.roricaProductName}
+                    {productBranchSuffix(item.productId)}／{item.color}
+                  </option>
+                ))}
+                {rolls.some((r) => !r.sourceItemId) && <option value="__auto">依數量自動配額的布卷</option>}
+                <option value="__none">取消勾選</option>
+              </select>
+              <Input
+                className="w-36"
+                placeholder="倉儲版號"
+                value={palletInput}
+                onChange={(e) => setPalletInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') applyPallet()
+                }}
+              />
+              <Button type="button" size="sm" variant="outline" disabled={palletSelected.size === 0} onClick={applyPallet}>
+                套用到勾選的 {palletSelected.size} 卷
+              </Button>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <Table className="min-w-[44rem]">
               <TableHeader>
                 <TableRow>
+                  {editable && (
+                    <TableHead className="w-10">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4"
+                        aria-label="全選布卷"
+                        checked={allPalletSelected}
+                        onChange={(e) => setPalletSelected(e.target.checked ? new Set(rolls.map((_, i) => i)) : new Set())}
+                      />
+                    </TableHead>
+                  )}
                   <TableHead>疋號</TableHead>
                   <TableHead>對應表1明細</TableHead>
                   <TableHead>批號</TableHead>
+                  <TableHead>
+                    倉儲版號<span className="ml-0.5 text-destructive">*</span>
+                  </TableHead>
                   <TableHead className="text-right">
                     碼數 (Y)
                     {itemUnit === 'Yard' && <span className="ml-1 text-xs font-normal text-muted-foreground">建單基準</span>}
@@ -553,6 +640,15 @@ export function GoodsReceiptDetailPage() {
                 {rolls.map((roll, index) =>
                   editable ? (
                     <TableRow key={index}>
+                      <TableCell className="w-10">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4"
+                          aria-label={`勾選疋號 ${roll.rollNo}`}
+                          checked={palletSelected.has(index)}
+                          onChange={(e) => togglePalletRow(index, e.target.checked)}
+                        />
+                      </TableCell>
                       <TableCell>{roll.rollNo}</TableCell>
                       {/* 對應的表1明細列決定這一卷入庫後產生的條碼要掛哪個品名／顏色／規格分支；
                           留白時系統依明細順序與數量自動配額 */}
@@ -577,6 +673,15 @@ export function GoodsReceiptDetailPage() {
                           placeholder="如 批3 P017"
                           value={roll.batchCode ?? ''}
                           onChange={(e) => updateRoll(index, { batchCode: e.target.value })}
+                        />
+                      </TableCell>
+                      {/* 倉儲版號：必填，空白時紅框提示；不印在實體標籤上 */}
+                      <TableCell>
+                        <Input
+                          className={cn('w-28', !roll.storagePalletNo?.trim() && 'border-destructive')}
+                          placeholder="必填"
+                          value={roll.storagePalletNo ?? ''}
+                          onChange={(e) => updateRoll(index, { storagePalletNo: e.target.value })}
                         />
                       </TableCell>
                       <TableCell className="text-right">
@@ -637,7 +742,11 @@ export function GoodsReceiptDetailPage() {
                           variant="ghost"
                           size="icon"
                           className="text-destructive hover:text-destructive"
-                          onClick={() => setRolls((prev) => prev.filter((_, i) => i !== index))}
+                          onClick={() => {
+                            setRolls((prev) => prev.filter((_, i) => i !== index))
+                            // 勾選以列索引記，刪列後索引會位移，直接清掉免得勾到別列
+                            setPalletSelected(new Set())
+                          }}
                         >
                           <Trash2 className="h-4 w-4" />
                         </Button>
@@ -655,6 +764,7 @@ export function GoodsReceiptDetailPage() {
                         })()}
                       </TableCell>
                       <TableCell>{roll.batchCode || '-'}</TableCell>
+                      <TableCell>{roll.storagePalletNo?.trim() || <span className="text-destructive">未填</span>}</TableCell>
                       <TableCell className="text-right">{formatNumber(roll.length, 0)}</TableCell>
                       <TableCell className="text-right">{formatNumber(roll.meter, 1)}</TableCell>
                       <TableCell className="text-right">{formatNumber(roll.weight, 1)}</TableCell>

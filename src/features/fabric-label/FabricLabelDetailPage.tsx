@@ -202,6 +202,7 @@ export function FabricLabelDetailPage() {
                     productId: label.productId ?? products.find((p) => p.productName === label.productName)?.id ?? '',
                     color: label.color,
                     batchCode: label.batchCode,
+                    storagePalletNo: label.storagePalletNo,
                     length: label.length,
                     lengthChangeReason: '',
                     lossLength: hasLoss ? (label.lossLength ?? 0) : undefined,
@@ -291,6 +292,15 @@ export function FabricLabelDetailPage() {
                   value={editDraft.batchCode ?? ''}
                   onChange={(e) => setEditDraft({ ...editDraft, batchCode: e.target.value })}
                   placeholder="非必填"
+                />
+              </div>
+              {/* 倉儲版號（2026/12/14）：只在系統內查詢用，不印在實體標籤上 */}
+              <div className="space-y-1.5">
+                <Label>倉儲版號</Label>
+                <Input
+                  value={editDraft.storagePalletNo ?? ''}
+                  onChange={(e) => setEditDraft({ ...editDraft, storagePalletNo: e.target.value })}
+                  placeholder="非必填，不印在標籤上"
                 />
               </div>
               <div className="space-y-1.5">
@@ -537,6 +547,7 @@ export function FabricLabelDetailPage() {
                 value={`${label.widthSpec ?? `${label.width}"`}（≈ ${formatNumber(inchToCm(label.width), 1)} cm）`}
               />
               <DetailField label="批" value={label.batchCode ?? '-'} />
+              <DetailField label="倉儲版號" value={label.storagePalletNo ?? '-'} />
               <DetailField label="長度（雙單位）" value={dualUnitLength(label.length, label.unit)} />
               <DetailField label="分割來源布卷" value={label.splitFromRollCode ?? '-'} />
               {label.mergedFromRollCodes && label.mergedFromRollCodes.length > 0 && (

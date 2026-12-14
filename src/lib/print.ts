@@ -25,14 +25,31 @@ export const PRINT_TITLES = {
   // 嘜頭：貼於出貨紙箱的標記，不套用公司抬頭，故不列於此（版面見 features/packing-notice/MarkingPrint.tsx）
 } as const
 
+/**
+ * PI 與表2 的中文版／英文版抬頭（決策192）：兩種語言分開列印，各自只印該語言的單據名稱。
+ * 表號（formCode）是皇加內部的表單編號，英文版改寫為 FORM 2；PI 本來就是英文縮寫。
+ */
+export const PRINT_TITLES_BY_LANG = {
+  proformaInvoice: {
+    zh: { formCode: 'PI', title: '預估發票' },
+    en: { formCode: 'PI', title: 'PROFORMA INVOICE' },
+  },
+  purchaseOrder: {
+    zh: { formCode: '表2', title: '訂購單' },
+    en: { formCode: 'FORM 2', title: 'PURCHASE ORDER' },
+  },
+} as const
+
 /** 出貨單／訂購單等紙本單據沿用的簽名欄；表8為四欄（處理人／倉管／出貨／業務） */
 export const SHIPPING_SIGNATURE_LABELS = ['處理人', '倉管', '出貨', '業務'] as const
 
 /** PI 單簽名欄：皇加承辦、管理層批准（決策3、47）、客戶回簽（決策48：回簽即代表接受） */
 export const PI_SIGNATURE_LABELS = ['皇加承辦', '管理層批准', '客戶簽回（簽名／蓋章）'] as const
+export const PI_SIGNATURE_LABELS_EN = ['Prepared by', 'Approved by', 'Accepted by Customer (Signature / Chop)'] as const
 
 /** 對外單據（送廠商簽回）的簽名欄：皇加承辦與廠商簽回各一 */
 export const VENDOR_SIGNATURE_LABELS = ['皇加承辦', '皇加主管', '廠商簽回（簽名／蓋章）'] as const
+export const VENDOR_SIGNATURE_LABELS_EN = ['Prepared by', 'Supervisor', 'Confirmed by Supplier (Signature / Chop)'] as const
 
 /**
  * 表9 異常通知單／其附單的簽核欄：四欄比照紙本。

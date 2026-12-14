@@ -237,8 +237,12 @@ export function DyeOrderDetailPage() {
 
   /**
    * 改明細草稿的某幾格；recalc 為 true（改了縮率或成品數量）時一併重算指染數量（決策159）。
-   * 輸入未完成（非數字）時先不重算，免得打字到一半指染數量就被清掉
+   * 輸入未完成（非數字）時先不重算，免得打字到一半指染數量就被清掉。
+   *
+   * 由表2 建立的表4 不重算（2026/12/14）：預期縮率與指染數量已在訂購單算好、原值帶入，
+   * 表4 上三欄都只是手動修改，改了哪一格就只動那一格。
    */
+  const fromPurchaseOrder = Boolean(order?.purchaseOrderId)
   const editItem = (
     itemId: string,
     patch: Partial<{ unitPrice: string; inDyeQty: string; finishedQty: string; shrinkagePct: string }>,
@@ -246,7 +250,7 @@ export function DyeOrderDetailPage() {
   ) =>
     setItemDraft((prev) => {
       const next = { ...prev[itemId], ...patch }
-      if (recalc) {
+      if (recalc && !fromPurchaseOrder) {
         const finished = Number(next.finishedQty)
         const pct = Number(next.shrinkagePct)
         if (next.finishedQty.trim() !== '' && next.shrinkagePct.trim() !== '' && Number.isFinite(finished) && Number.isFinite(pct)) {
@@ -740,7 +744,7 @@ export function DyeOrderDetailPage() {
                       )}
                     </TableCell>
                     {/* 決策159：指染數量 → 預期縮率 → 成品數量。改縮率或成品數量即重算指染數量，
-                        直接改指染數量不回推另外兩欄 */}
+                        直接改指染數量不回推另外兩欄；由表2 建立的表4 三欄都不連動（已在表2 算好） */}
                     <TableCell className="text-right">
                       {itemsEditable ? (
                         <Input

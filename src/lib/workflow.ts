@@ -95,6 +95,19 @@ export function inDyeQtyFromShrinkage(finishedQty: number, shrinkagePct: number)
 }
 
 /**
+ * 表2（胚布＋委外染整）明細的預期縮率與指染數量（2026/12/14）：訂購單先算、表4 照帶。
+ * 有存值就用存值；沒有時縮率取推薦值（同一產品＋同一染整廠實績平均），再沒有用預設 5%，
+ * 指染數量依縮率由數量（成品，碼）推算——與表4 同一算法（inDyeQtyFromShrinkage）。
+ */
+export function purchaseItemDyePlan(
+  item: { yard: number; expectedShrinkagePct?: number; inDyeQty?: number },
+  recommendedPct?: number,
+): { expectedShrinkagePct: number; inDyeQty: number } {
+  const pct = item.expectedShrinkagePct ?? recommendedPct ?? DEFAULT_SHRINKAGE_PCT
+  return { expectedShrinkagePct: pct, inDyeQty: item.inDyeQty ?? inDyeQtyFromShrinkage(item.yard, pct) }
+}
+
+/**
  * 預期縮率推薦值（決策160）：同一產品＋同一染整廠的縮率實績平均，小數 1 位。
  * 沒有實績（或看不到「生產績效」欄位群組而讀不到實績）時回傳 undefined，由呼叫端退回預設 5%。
  *

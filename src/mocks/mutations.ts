@@ -31,6 +31,7 @@ import {
   draftApprovalState,
   goodsReceiptShrinkageRate,
   inDyeQtyFromShrinkage,
+  purchaseItemDyePlan,
   recommendedShrinkage,
   shrinkagePctOf,
   ABNORMAL_CLAIM_MONTHS,
@@ -1318,6 +1319,12 @@ export interface PurchaseOrderDraftCompletionInput {
   itemVendorProductNames?: Record<string, string | undefined>
   /** 顏色（2026-11-30 起草稿可手填）：鍵值為表2 明細列 id；未傳或空白的列維持原值（顏色不可清空） */
   itemColors?: Record<string, string | undefined>
+  /**
+   * 預期縮率（%）與指染數量（碼）（2026/12/14）：僅「胚布＋委外染整」使用，鍵值為表2 明細列 id；
+   * 未傳的列維持原值。訂購單先算好，表4 由本單建立時照帶、不再重算。
+   */
+  itemShrinkagePcts?: Record<string, number | undefined>
+  itemInDyeQtys?: Record<string, number | undefined>
 }
 
 /** 自由文字欄位：只有空白視為沒填 */
@@ -1326,16 +1333,44 @@ function cleanText(value: string | undefined): string | undefined {
   return trimmed ? trimmed : undefined
 }
 
-/** 表2 草稿存檔共用：單價、廠商品名與顏色逐列套上，未傳的列維持原值 */
+/** 表2 草稿存檔共用：單價、廠商品名、顏色、預期縮率與指染數量逐列套上，未傳的列維持原值 */
 function applyPurchaseOrderItemDrafts(items: PurchaseOrderItem[], input: PurchaseOrderDraftCompletionInput) {
+  const dyePlanned = input.type === '胚布' && Boolean(input.hasDyeVendor)
+  return items.map((item) => {
+    const pct = input.itemShrinkagePcts?.[item.id]
+    const inDye = input.itemInDyeQtys?.[item.id]
+    if (pct != null && (!Number.isFinite(pct) || pct < 0 || pct >= 100)) {
+      throw new Error(`${item.roricaProductName}／${item.color}：預期縮率須介於 0～99.9%`)
+    }
+    if (inDye != null && (!Number.isFinite(inDye) || inDye < 0)) {
+      throw new Error(`${item.roricaProductName}／${item.color}：指染數量需大於等於 0`)
+    }
+    return {
+      ...item,
+      // 不委外染整的訂購單沒有縮率可言：改成成品單或關掉染整廠開關時一併清掉，免得表4 誤帶舊值
+      expectedShrinkagePct: dyePlanned ? (pct ?? item.expectedShrinkagePct) : undefined,
+      inDyeQty: dyePlanned ? (inDye ?? item.inDyeQty) : undefined,
+      color: cleanText(input.itemColors?.[item.id]) ?? item.color,
+      unitPrice: input.itemUnitPrices[item.id] ?? item.unitPrice,
+      vendorProductName:
+        input.itemVendorProductNames && item.id in input.itemVendorProductNames
+          ? cleanText(input.itemVendorProductNames[item.id])
+          : item.vendorProductName,
+    }
+  })
+}
+
+/**
+ * 胚布＋委外染整的表2 送簽時寫定每列的預期縮率與指染數量（2026/12/14）：
+ * 畫面上沒動過的列只是顯示推薦值、尚未存進單據，送簽時補上，管理層簽的就是表4 之後照帶的數字。
+ */
+function freezePurchaseDyePlan(items: PurchaseOrderItem[], dyeVendorId: string | undefined): PurchaseOrderItem[] {
   return items.map((item) => ({
     ...item,
-    color: cleanText(input.itemColors?.[item.id]) ?? item.color,
-    unitPrice: input.itemUnitPrices[item.id] ?? item.unitPrice,
-    vendorProductName:
-      input.itemVendorProductNames && item.id in input.itemVendorProductNames
-        ? cleanText(input.itemVendorProductNames[item.id])
-        : item.vendorProductName,
+    ...purchaseItemDyePlan(
+      item,
+      recommendedShrinkage(resolveProduct(item.productId, item.roricaProductName), dyeVendorId)?.pct,
+    ),
   }))
 }
 
@@ -1354,7 +1389,9 @@ export function completePurchaseOrderDraft(id: string, input: PurchaseOrderDraft
   if (draftApprovalState(current) !== '未送簽') throw new Error('本單已送簽，等待管理層簽核')
   if (!input.vendorId) throw new Error('請先選擇賣方再送簽')
   if (!input.dueDate) throw new Error('請先填寫交期再送簽')
-  const items = applyPurchaseOrderItemDrafts(current.items, input)
+  const drafted = applyPurchaseOrderItemDrafts(current.items, input)
+  const items =
+    input.type === '胚布' && input.hasDyeVendor ? freezePurchaseDyePlan(drafted, input.dyeVendorId) : drafted
   // 胚布單列印不印皇加品名、只印廠商品名（2026-11-30）：沒填廠商品名，賣方拿到單子不知道是哪一項，送簽時擋下
   if (input.type === '胚布') {
     const missing = items.filter((i) => !i.vendorProductName?.trim())
@@ -1861,9 +1898,10 @@ export function triggerPurchaseOrderFulfillment(id: string): Promise<PurchaseOrd
           fabricSpec: product?.greigeSpec,
           finishedSpec: product?.finishedSpec,
           unitPrice: item.unitPrice,
-          // 成品數量＝該列應產出量；指染數量依預設縮率推算（決策159）
+          // 成品數量＝該列應產出量。預期縮率與指染數量由表2 先算好、原值帶入，表4 不再重算（2026/12/14）；
+          // 表2 沒有存值的舊單才依推薦值推算，算法與表2 相同
           finishedQty: item.yard,
-          ...shrinkageFields(item.yard, undefined, undefined, { product, dyeVendorId }),
+          ...purchaseItemDyePlan(item, recommendedShrinkage(product, dyeVendorId)?.pct),
         }
       })
       dyeOrders.unshift({
@@ -2968,6 +3006,8 @@ function buildFabricLabelsForReceipt(receipt: GoodsReceipt): { label: FabricLabe
         widthSpec: product?.widthSpec,
         // 批號為廠商單據上的批次號，由 OCR 帶入或倉管補填；未提供則留空，不自行造號
         batchCode: roll.batchCode,
+        // 倉儲版號：入庫單布卷明細必填，原值帶進布卷資料（不印在實體標籤上）
+        storagePalletNo: roll.storagePalletNo?.trim() || undefined,
         length: roll.length,
         unit: 'Yard',
         status: '在庫',
@@ -3059,6 +3099,14 @@ export function setGoodsReceiptStatus(id: string, status: GoodsReceipt['status']
   if (idx === -1) throw new Error(`入庫單 ${id} 不存在`)
   if (status === '已複核' && goodsReceipts[idx].rolls.some((r) => r.ocrConfidence === '低' && !r.reviewed)) {
     throw new Error('尚有低信心度欄位待人工複核，請先勾選「已人工複核」')
+  }
+  // 倉儲版號必填（2026/12/14）：複核與完成入庫都檢查——早於本欄位就已複核的單，要先退回複核補填
+  const missingPallet = goodsReceipts[idx].rolls.filter((r) => !r.storagePalletNo?.trim())
+  if (missingPallet.length > 0) {
+    throw new Error(
+      `尚有 ${missingPallet.length} 卷未填倉儲版號（疋號 ${missingPallet.map((r) => r.rollNo).join('、')}）` +
+        (status === '已複核' ? '，請先填寫' : '，請先退回複核補填'),
+    )
   }
   const updated: GoodsReceipt = { ...goodsReceipts[idx], status }
   goodsReceipts[idx] = updated
@@ -3253,6 +3301,8 @@ export function splitFabricLabel(id: string, firstLength: number, lossLength = 0
     width: original.width,
     widthSpec: original.widthSpec,
     batchCode: original.batchCode,
+    // 分割後兩捲通常還在同一板上，先沿用原捲的倉儲版號
+    storagePalletNo: original.storagePalletNo,
     length,
     unit: original.unit,
     status: '在庫',
@@ -3337,6 +3387,8 @@ export function mergeFabricLabels(ids: string[], lossLength = 0): Promise<Fabric
     widthSpec: first.widthSpec,
     // 批號不同的布併在一起，標籤上要看得出來源有哪幾批
     batchCode: batchCodes.length > 0 ? batchCodes.join('、') : undefined,
+    // 倉儲版號沿用目前這捲（第一捲）；來源捲放在不同板時，合併後請在「編輯布卷資料」改成實際位置
+    storagePalletNo: first.storagePalletNo,
     length: Number((total - lossLength).toFixed(2)),
     unit: first.unit,
     status: '在庫',
@@ -5309,6 +5361,8 @@ export interface FabricLabelInput {
   productId: string
   color: string
   batchCode?: string
+  /** 倉儲版號：手動輸入、非必填，不印在實體標籤上 */
+  storagePalletNo?: string
   /** 長度（碼）：更正量測或登打錯誤用；異動一律寫入長度異動紀錄 */
   length: number
   /** 長度更正的原因，會寫進異動紀錄供日後追查 */
@@ -5356,6 +5410,7 @@ export function updateFabricLabel(id: string, input: FabricLabelInput): Promise<
     widthSpec: product.widthSpec,
     color: input.color.trim(),
     batchCode: input.batchCode?.trim() || undefined,
+    storagePalletNo: input.storagePalletNo?.trim() || undefined,
     length: input.length,
     lengthHistory,
     lossLength: lossChanged ? input.lossLength : current.lossLength,

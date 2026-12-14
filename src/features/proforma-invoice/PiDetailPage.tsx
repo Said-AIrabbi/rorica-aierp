@@ -49,6 +49,7 @@ import {
 import { resolvePiBankAccount } from '@/lib/company'
 import { MarkingPreview, SmallMarkingPreview } from '@/features/packing-notice/MarkingPrint'
 import { PiPrint } from './PiPrint'
+import { PRINT_LANGS, PRINT_LANG_LABELS } from '@/lib/print-lang'
 
 export function PiDetailPage() {
   const { id } = useParams()
@@ -299,7 +300,16 @@ export function PiDetailPage() {
                 作廢
               </Button>
             )}
-            <PrintActions sheets={[{ key: 'pi', label: '列印 PI', sheet: <PiPrint pi={pi} /> }]} />
+            {/* 中文版、英文版分開列印（決策192）：預覽時兩版一起顯示，按哪一個就只印那一版 */}
+            <PrintActions
+              compare
+              sheets={PRINT_LANGS.map((lang) => ({
+                key: lang,
+                previewTitle: PRINT_LANG_LABELS[lang],
+                label: `列印 PI（${PRINT_LANG_LABELS[lang]}）`,
+                sheet: <PiPrint pi={pi} lang={lang} />,
+              }))}
+            />
           </>
         }
       />

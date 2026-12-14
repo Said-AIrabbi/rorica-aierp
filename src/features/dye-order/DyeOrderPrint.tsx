@@ -84,6 +84,7 @@ export function DyeOrderPrint({
       date={order.effectiveAt ?? order.dueDate}
       meta={meta}
       signatures={VENDOR_SIGNATURE_LABELS}
+      tallSignatures
       footNote="加工完成後請直接製作大貨樣送皇加確認。"
     >
       <PrintSection title="使用胚布">

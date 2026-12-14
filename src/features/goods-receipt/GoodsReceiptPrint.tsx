@@ -12,7 +12,9 @@ import type { GoodsReceipt, GoodsReceiptRoll } from '@/types'
  */
 const buildColumns = (unit: 'Yard' | 'Meter'): PrintColumn<GoodsReceiptRoll>[] => [
   { header: '疋號', cell: (r) => r.rollNo, align: 'center', width: '14mm' },
-  { header: '批號', cell: (r) => r.batchCode ?? ' ', width: '44mm' },
+  { header: '批號', cell: (r) => r.batchCode ?? ' ', width: '30mm' },
+  // 倉儲版號（2026/12/14）：入庫單內部存查用，照印；布卷的實體標籤不印。寬度由批號與信心度兩欄讓出
+  { header: '倉儲版號', cell: (r) => r.storagePalletNo?.trim() || ' ', width: '30mm' },
   {
     header: unit === 'Yard' ? '碼數 (Y)＊' : '碼數 (Y)',
     cell: (r) => formatNumber(r.length, 1),
@@ -28,7 +30,7 @@ const buildColumns = (unit: 'Yard' | 'Meter'): PrintColumn<GoodsReceiptRoll>[] =
   { header: '重量 (KG)', cell: (r) => formatNumber(r.weight, 1), align: 'right', width: '26mm' },
   {
     // 內容最長為「低（待複核）」；其餘欄位分完後剩下的寬度給它
-    width: '54mm',
+    width: '38mm',
     header: 'OCR 信心度',
     cell: (r) => `${r.ocrConfidence}${r.ocrConfidence === '低' ? (r.reviewed ? '（已複核）' : '（待複核）') : ''}`,
     align: 'center',
@@ -87,6 +89,7 @@ export function GoodsReceiptPrint({ receipt }: { receipt: GoodsReceipt }) {
           totalRow={[
             '合計',
             `${receipt.rolls.length} 捲`,
+            null,
             formatNumber(totalYard, 1),
             formatNumber(receipt.rolls.reduce((s, r) => s + r.meter, 0), 1),
             formatNumber(receipt.rolls.reduce((s, r) => s + r.weight, 0), 1),

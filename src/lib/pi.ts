@@ -24,6 +24,7 @@ export const PI_AUTO_VOID_MONTHS = 3
 /**
  * 付款條件常用模式（2026/09/17 皇加提供，共 11 項）。
  * 選用後可自行修改；含 ％／天數者以底線留空，由業務直接在文字上填數字。
+ * 2026/12/14 用語修正：原「月結30天」等四項去掉「月結」，只寫天數（英文版列印為「30 DAYS」）。
  */
 export const PI_PAYMENT_TERM_TEMPLATES = [
   'T/T BEFORE SHIPMENT',
@@ -33,10 +34,10 @@ export const PI_PAYMENT_TERM_TEMPLATES = [
   'L/C AT USANCE 90 DAYS',
   'D/A',
   'D/P AT SIGHT',
-  '月結30天',
-  '月結45天',
-  '月結60天',
-  '月結90天',
+  '30天',
+  '45天',
+  '60天',
+  '90天',
 ] as const
 
 /** 貿易條件的中文別稱，僅供畫面提示，列印一律印英文代號 */
