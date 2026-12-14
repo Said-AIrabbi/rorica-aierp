@@ -319,15 +319,19 @@ export interface AbnormalTotals {
   hasDeductionAmount: boolean
 }
 
-/** 表9（客訴，不含附單）期間內件數與數量；扣款金額依權限可能看不到 */
-export function abnormalTotals(notices: AbnormalNotice[], period: Period): AbnormalTotals {
+/**
+ * 表9（客訴，不含附單）期間內件數與數量；扣款金額依權限可能看不到。
+ * keep：篩選列的客戶、產品、顏色——異常率的分母（出貨量）照這些篩，分子也要照篩（決策199）。
+ * 異常數量以米登記者換成碼。
+ */
+export function abnormalTotals(notices: AbnormalNotice[], period: Period, keep: (n: AbnormalNotice) => boolean = () => true): AbnormalTotals {
   const t: AbnormalTotals = { count: 0, abnormalYard: 0, returnYard: 0, deductionNtd: 0, hasDeductionAmount: false }
   for (const n of notices) {
-    if (n.kind !== '客訴異常') continue
+    if (n.kind !== '客訴異常' || !keep(n)) continue
     const d = dayjs(n.noticeDate)
     if (d.isBefore(period.from) || !d.isBefore(period.to)) continue
     t.count += 1
-    t.abnormalYard += n.abnormalQty
+    t.abnormalYard += toYard(n.abnormalQty, n.unit)
     t.returnYard += n.handling.returnGoods?.yard ?? 0
     if (n.handling.deduction?.amount != null) {
       t.deductionNtd += n.handling.deduction.amount

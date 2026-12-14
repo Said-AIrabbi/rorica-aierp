@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
-import { ArrowDown, ArrowUp, BarChart3, FlaskConical } from 'lucide-react'
+import { ArrowDown, ArrowUp, BarChart3, FlaskConical, PanelRightOpen, RotateCcw, X } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Input } from '@/components/ui/input'
 import { api } from '@/mocks/api'
@@ -19,9 +20,12 @@ import {
   type ShipmentLine,
   type Totals,
 } from '@/lib/dashboard'
+import { inProductionLines, openOrderLines, openOrderTotals } from '@/lib/dashboard-orders'
 import { companyFxRates, formatMoney, formatPct, fromNtd, FX_NOTE, integerShares, type FxRates } from '@/lib/money'
 import { YARD_TO_METER } from '@/lib/units'
-import { PI_CURRENCIES, type PiCurrency } from '@/types'
+import { PI_CURRENCIES, PRODUCT_CATEGORIES, type PiCurrency, type Product } from '@/types'
+import { MultiSelect, type MultiOption } from './MultiSelect'
+import { ProductPanel } from './ProductPanel'
 
 /**
  * 首頁儀表板（決策171）。
@@ -29,6 +33,9 @@ import { PI_CURRENCIES, type PiCurrency } from '@/types'
  * 銷量＝實際出貨；營收、成本一律換成 NTD 計算，再依右上角選的幣別顯示（換算過的金額附匯率提示）。
  * 權限沿用欄位可見性：看不到售價的不顯示營收／售價／毛利，看不到進價或加工費的不顯示成本／毛利。
  * 顯示規則：總金額 NTD 整數、外幣 2 位；每碼單價同；碼數整數；百分比整數（lib/money）。
+ *
+ * 2026/12/14（主文件決策199）：客戶、產品、顏色改為多選，各自可 ✕ 清除，另有「全部重設」；
+ * 篩選條件記在網址上（重新整理不跑掉、可分享）。新增「已訂未出」、客戶別毛利與單一產品檢視（ProductPanel）。
  */
 type Preset = 'month' | 'quarter' | 'year' | 'last12' | 'custom'
 type Unit = 'Yard' | 'Meter'
@@ -93,15 +100,48 @@ export function Dashboard() {
   const { data: profile } = useQuery({ queryKey: ['companyProfile'], queryFn: api.companyProfile })
   const rates = useMemo(() => companyFxRates(profile), [profile])
 
-  const [preset, setPreset] = useState<Preset>('year')
-  const [customFrom, setCustomFrom] = useState('')
-  const [customTo, setCustomTo] = useState('')
-  const [customerId, setCustomerId] = useState('')
-  const [productKey, setProductKey] = useState('')
-  const [color, setColor] = useState('')
-  const [currency, setCurrency] = useState<PiCurrency>('NTD')
-  const [unit, setUnit] = useState<Unit>('Yard')
-  const [demo, setDemo] = useState(false)
+  const canSeeOrders = perms.canView('表1')
+  // 產品排行可切換依營收／依銷量；看不到售價者只有銷量
+  const [productRankMetric, setProductRankMetric] = useState<'revenue' | 'yard'>('revenue')
+  const productByQty = !canPrice || productRankMetric === 'yard'
+
+  // ---- 篩選條件記在網址上：重新整理不跑掉，網址可以分享；預設值不寫進網址
+  const [params, setParams] = useSearchParams()
+  const presetParam = params.get('period') as Preset | null
+  const preset: Preset = presetParam && PRESETS.some((p) => p.key === presetParam) ? presetParam : 'year'
+  const customFrom = params.get('from') ?? ''
+  const customTo = params.get('to') ?? ''
+  const customerIds = params.getAll('cust')
+  const productKeys = params.getAll('prod')
+  const colors = params.getAll('color')
+  const curParam = params.get('cur') as PiCurrency | null
+  const currency: PiCurrency = curParam && PI_CURRENCIES.includes(curParam) ? curParam : 'NTD'
+  const unit: Unit = params.get('unit') === 'Meter' ? 'Meter' : 'Yard'
+  const demo = params.get('demo') === '1'
+  const panelKey = params.get('pv') ?? ''
+  const panelMerged = params.get('merge') === '1'
+  const update = useCallback(
+    (patch: Record<string, string | string[] | undefined>) =>
+      setParams(
+        (prevParams) => {
+          const next = new URLSearchParams(prevParams)
+          for (const [k, v] of Object.entries(patch)) {
+            next.delete(k)
+            if (Array.isArray(v)) v.forEach((x) => next.append(k, x))
+            else if (v) next.set(k, v)
+          }
+          return next
+        },
+        { replace: true },
+      ),
+    [setParams],
+  )
+  const setPreset = (v: Preset) => update({ period: v === 'year' ? undefined : v, ...(v === 'custom' ? {} : { from: undefined, to: undefined }) })
+  const isDefault =
+    preset === 'year' && customerIds.length === 0 && productKeys.length === 0 && colors.length === 0 && unit === 'Yard' && currency === 'NTD' && !demo
+  const resetAll = () => update({ period: undefined, from: undefined, to: undefined, cust: [], prod: [], color: [], unit: undefined, cur: undefined, demo: undefined })
+  const openPanel = (key: string) => update({ pv: key, merge: undefined })
+  const closePanel = useCallback(() => update({ pv: undefined, merge: undefined }), [update])
 
   const period = periodOf(preset, customFrom, customTo)
   const prev = previousPeriod(period)
@@ -135,12 +175,18 @@ export function Dashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demo, shippingOrders, fabricLabels, goodsReceipts, purchaseOrders, dyeOrders, secondaryProcessingOrders, packingNotices, products, customers, abnormalNotices, rates, period.from.valueOf(), period.to.valueOf()])
 
-  const filtered = allLines.filter(
-    (l) =>
-      (!customerId || l.customerId === customerId) &&
-      (!productKey || l.productKey === productKey) &&
-      (!color || l.color === color),
-  )
+  // 多選：沒選＝全部；選了多個就全部加總
+  const custSet = new Set(customerIds)
+  const prodSet = new Set(productKeys)
+  const colorSet = new Set(colors)
+  const keepLine = (l: { customerId: string; productKey: string; color: string }) =>
+    (custSet.size === 0 || custSet.has(l.customerId)) &&
+    (prodSet.size === 0 || prodSet.has(l.productKey)) &&
+    (colorSet.size === 0 || colorSet.has(l.color))
+  // 布卷沒有客戶；產品以分支比對，沒有分支的舊布卷以品名比對（產品鍵本來就是品名）
+  const keepLabel = (l: { productId?: string; productName: string; color: string }) =>
+    (prodSet.size === 0 || prodSet.has(l.productId ?? '') || prodSet.has(l.productName)) && (colorSet.size === 0 || colorSet.has(l.color))
+  const filtered = allLines.filter(keepLine)
   const inRange = (l: ShipmentLine, p: Period) => {
     const d = dayjs(l.shipDate)
     return !d.isBefore(p.from) && d.isBefore(p.to)
@@ -173,14 +219,24 @@ export function Dashboard() {
   const prevProfit = prevTotals.marginRevenueNtd > 0 ? prevTotals.marginRevenueNtd - prevTotals.marginCostNtd : undefined
 
   // ---- 庫存（目前快照，不受期間影響；選了產品時只看該產品）
-  const productLine = allLines.find((l) => l.productKey === productKey)
-  const stock = stockTotals(
-    fabricLabels,
-    (l) =>
-      (!productKey || l.productId === productKey || l.productName === productLine?.productName) &&
-      (!color || l.color === color),
+  const stock = stockTotals(fabricLabels, keepLabel)
+
+  // ---- 已訂未出（目前狀態，不受期間影響；只算生效的表1，決策199）
+  const allOpenLines = useMemo(() => openOrderLines(packingNotices, shippingOrders), [packingNotices, shippingOrders])
+  const openLines = allOpenLines.filter(keepLine)
+  const open = openOrderTotals(openLines)
+  const allProduction = useMemo(
+    () => inProductionLines(purchaseOrders, dyeOrders, secondaryProcessingOrders),
+    [purchaseOrders, dyeOrders, secondaryProcessingOrders],
   )
-  const abnormal = abnormalTotals(abnormalNotices, period)
+  const abnormal = abnormalTotals(
+    abnormalNotices,
+    period,
+    (n) =>
+      (custSet.size === 0 || custSet.has(n.customerId ?? '')) &&
+      (prodSet.size === 0 || prodSet.has(n.productId ?? '') || prodSet.has(n.productName)) &&
+      (colorSet.size === 0 || colorSet.has(n.color)),
+  )
   const abnormalRate = totals.yard > 0 ? abnormal.abnormalYard / totals.yard : undefined
 
   // ---- 趨勢（近 12 個月）
@@ -195,22 +251,79 @@ export function Dashboard() {
     }
   })
 
-  // ---- 前 10 名（營收；看不到售價者改用碼數）
-  const rankBy = (t: Totals) => (canPrice ? t.revenueNtd : t.yard)
+  // ---- 前 10 名：產品可切換依營收／依銷量，客戶可切換依營收／毛利／毛利率；看不到售價者一律用銷量
   const byProduct = groupTotals(current, (l) => l.productKey)
   const byCustomer = groupTotals(current, (l) => l.customerId)
-  const productName = (key: string) => allLines.find((l) => l.productKey === key)?.productName ?? key
+  const productById = new Map(products.map((p) => [p.id, p]))
+  // 產品以分支為單位：同品名有多個分支時附上序號與幅寬，才分得出 44 吋與 72 吋
+  const productName = (key: string) => {
+    const p = productById.get(key)
+    if (!p) return allLines.find((l) => l.productKey === key)?.productName ?? allOpenLines.find((l) => l.productKey === key)?.productName ?? key
+    return branchLabel(p, products)
+  }
   const customerName = (id: string) => customers.find((c) => c.id === id)?.shortName ?? id
-  const productRanking = [...byProduct].map(([k, t]) => ({ name: productName(k), value: rankBy(t) })).sort((a, b) => b.value - a.value)
-  const customerRanking = [...byCustomer].map(([k, t]) => ({ name: customerName(k), value: rankBy(t) })).sort((a, b) => b.value - a.value)
+  const productRanking = [...byProduct]
+    .map(([k, t]) => ({
+      name: productName(k),
+      value: productByQty ? t.yard : t.revenueNtd,
+      title: [`銷量 ${qty(t.yard)}`, canPrice ? `營收 ${money(t.revenueNtd)}` : undefined].filter(Boolean).join('\n'),
+    }))
+    .sort((a, b) => b.value - a.value)
   const formatRankValue = (v: number) => (canPrice ? money(v) : qty(v))
+  // 客戶別毛利（決策199）：毛利與毛利率只算有成本資料的出貨，與毛利卡片同一個口徑
+  const customerRows: CustomerRow[] = [...byCustomer].map(([k, t]) => {
+    const profitNtd = t.marginRevenueNtd > 0 ? t.marginRevenueNtd - t.marginCostNtd : undefined
+    return {
+      name: customerName(k),
+      yard: t.yard,
+      revenue: t.revenueNtd,
+      profit: profitNtd,
+      margin: profitNtd != null ? profitNtd / t.marginRevenueNtd : undefined,
+      coverage: t.yard > 0 ? Math.min(1, t.costedYard / t.yard) : 0,
+    }
+  })
 
-  const customerOptions = [...new Set(allLines.map((l) => l.customerId))].map((id) => ({ id, name: customerName(id) }))
-  const productOptions = [...new Map(allLines.map((l) => [l.productKey, l.productName])).entries()]
-  // 顏色選項跟著產品走：選了產品只列該產品出過貨的顏色
-  const colorOptions = [
-    ...new Set(allLines.filter((l) => l.color && (!productKey || l.productKey === productKey)).map((l) => l.color)),
-  ].sort((a, b) => a.localeCompare(b, 'zh-Hant'))
+  // ---- 篩選選項：客戶、產品取自主檔（產品依類別分組），另補上單據裡有、主檔對不到的
+  const customerOptions: MultiOption[] = [
+    ...customers.map((c) => ({ value: c.id, label: c.shortName, hint: c.code })),
+    ...[...new Set(allLines.map((l) => l.customerId))].filter((id) => !customers.some((c) => c.id === id)).map((id) => ({ value: id, label: id })),
+  ]
+  const productOptions: MultiOption[] = [
+    ...[...products]
+      .sort((a, b) => Number(a.categoryCode) - Number(b.categoryCode) || a.productName.localeCompare(b.productName) || a.sortNo.localeCompare(b.sortNo))
+      .map((p) => ({ value: p.id, label: branchLabel(p, products), group: categoryLabel(p.categoryCode), hint: `${p.productCode}-${p.sortNo}` })),
+    ...[...new Set([...allLines, ...allOpenLines].map((l) => l.productKey))]
+      .filter((k) => !productById.has(k))
+      .map((k) => ({ value: k, label: k, group: '未對應產品主檔' })),
+  ]
+  // 顏色選項跟著產品走：選了產品只列該產品出過貨、有訂單或有庫存的顏色
+  const colorOptions: MultiOption[] = [
+    ...new Set(
+      [
+        ...[...allLines, ...allOpenLines].filter((l) => prodSet.size === 0 || prodSet.has(l.productKey)).map((l) => l.color),
+        ...fabricLabels
+          .filter((l) => l.status === '在庫' && (prodSet.size === 0 || prodSet.has(l.productId ?? '') || prodSet.has(l.productName)))
+          .map((l) => l.color),
+      ].filter(Boolean),
+    ),
+  ]
+    .sort((a, b) => a.localeCompare(b, 'zh-Hant'))
+    .map((c) => ({ value: c, label: c }))
+  const selectedTags = [
+    ...customerIds.map((v) => ({ key: 'cust', v, text: `客戶：${customerOptions.find((o) => o.value === v)?.label ?? v}` })),
+    ...productKeys.map((v) => ({ key: 'prod', v, text: `產品：${productName(v)}` })),
+    ...colors.map((v) => ({ key: 'color', v, text: `顏色：${v}` })),
+  ]
+  const removeTag = (key: string, v: string) => update({ [key]: params.getAll(key).filter((x) => x !== v) })
+
+  // ---- 產品檢視（滑出面板）
+  const panelProduct = productById.get(panelKey)
+  const panelName = panelProduct?.productName ?? productName(panelKey)
+  const siblingCount = products.filter((p) => p.productName === panelName).length
+  const panelMatch = (l: { productKey: string; productName: string }) =>
+    panelMerged ? l.productName === panelName : l.productKey === panelKey
+  const panelLabelMatch = (l: { productId?: string; productName: string }) =>
+    panelMerged ? l.productName === panelName : l.productId ? l.productId === panelKey : l.productName === panelKey
 
   const sparse = !demo && current.length < 5
 
@@ -236,50 +349,37 @@ export function Dashboard() {
           </select>
           {preset === 'custom' && (
             <>
-              <Input type="date" className="h-9 w-36 bg-card" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} />
+              <Input type="date" className="h-9 w-36 bg-card" value={customFrom} onChange={(e) => update({ from: e.target.value })} />
               <span className="pb-2 text-xs text-muted-foreground">～</span>
-              <Input type="date" className="h-9 w-36 bg-card" value={customTo} onChange={(e) => setCustomTo(e.target.value)} />
+              <Input type="date" className="h-9 w-36 bg-card" value={customTo} onChange={(e) => update({ to: e.target.value })} />
             </>
           )}
-          <select className={selectClass} value={customerId} onChange={(e) => setCustomerId(e.target.value)} aria-label="客戶">
-            <option value="">全部客戶</option>
-            {customerOptions.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-          <select
-            className={selectClass}
-            value={productKey}
-            onChange={(e) => {
-              setProductKey(e.target.value)
-              // 換產品時清掉顏色：原本選的顏色在新產品底下可能不存在，留著會篩出空畫面
-              setColor('')
+          <MultiSelect label="客戶" allLabel="全部客戶" options={customerOptions} value={customerIds} onChange={(v) => update({ cust: v })} />
+          <MultiSelect
+            label="產品"
+            allLabel="全部產品"
+            options={productOptions}
+            value={productKeys}
+            onChange={(v) => {
+              // 換了產品就只留還在新產品底下的顏色，免得篩出空畫面
+              const stillValid = new Set(
+                [...allLines, ...allOpenLines].filter((l) => v.length === 0 || v.includes(l.productKey)).map((l) => l.color),
+              )
+              update({ prod: v, color: colors.filter((c) => stillValid.has(c)) })
             }}
-            aria-label="產品"
-          >
-            <option value="">全部產品</option>
-            {productOptions.map(([k, name]) => (
-              <option key={k} value={k}>
-                {name}
-              </option>
-            ))}
-          </select>
-          <select className={selectClass} value={color} onChange={(e) => setColor(e.target.value)} aria-label="顏色">
-            <option value="">全部顏色</option>
-            {colorOptions.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-          <select className={selectClass} value={unit} onChange={(e) => setUnit(e.target.value as Unit)} aria-label="單位">
+          />
+          <MultiSelect label="顏色" allLabel="全部顏色" options={colorOptions} value={colors} onChange={(v) => update({ color: v })} />
+          <select className={selectClass} value={unit} onChange={(e) => update({ unit: e.target.value === 'Meter' ? 'Meter' : undefined })} aria-label="單位">
             <option value="Yard">碼（Y）</option>
             <option value="Meter">米（M）</option>
           </select>
           {(canPrice || canCost) && (
-            <select className={selectClass} value={currency} onChange={(e) => setCurrency(e.target.value as PiCurrency)} aria-label="顯示幣別">
+            <select
+              className={selectClass}
+              value={currency}
+              onChange={(e) => update({ cur: e.target.value === 'NTD' ? undefined : e.target.value })}
+              aria-label="顯示幣別"
+            >
               {PI_CURRENCIES.map((c) => (
                 <option key={c} value={c}>
                   {c}
@@ -288,11 +388,44 @@ export function Dashboard() {
             </select>
           )}
           <label className="flex h-9 items-center gap-1.5 rounded-md border border-input bg-card px-2 text-sm text-ink shadow-xs">
-            <input type="checkbox" checked={demo} onChange={(e) => setDemo(e.target.checked)} />
+            <input type="checkbox" checked={demo} onChange={(e) => update({ demo: e.target.checked ? '1' : undefined })} />
             示範數據
           </label>
+          {!isDefault && (
+            <button
+              type="button"
+              className="flex h-9 items-center gap-1 rounded-md border border-input bg-card px-2 text-sm text-ink shadow-xs hover:bg-muted"
+              onClick={resetAll}
+              title="期間、客戶、產品、顏色、單位、幣別一次回到預設（今年、全部、碼、NTD）"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              全部重設
+            </button>
+          )}
         </div>
       </div>
+      {(selectedTags.length > 0 || (productKeys.length === 1 && !panelKey)) && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-4 py-2">
+          {selectedTags.map((t) => (
+            <span key={`${t.key}-${t.v}`} className="flex items-center gap-1 rounded-full border border-border bg-muted/50 py-0.5 pr-1 pl-2.5 text-xs text-ink">
+              {t.text}
+              <button type="button" className="rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-ink" onClick={() => removeTag(t.key, t.v)} aria-label={`移除${t.text}`}>
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+          {productKeys.length === 1 && (
+            <button
+              type="button"
+              className="ml-auto flex items-center gap-1 rounded-md border border-brand px-2 py-1 text-xs font-medium text-brand-dark hover:bg-brand/10"
+              onClick={() => openPanel(productKeys[0])}
+            >
+              <PanelRightOpen className="h-3.5 w-3.5" />
+              查看「{productName(productKeys[0])}」產品檢視
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="space-y-3 p-4">
       {demo && (
@@ -310,7 +443,7 @@ export function Dashboard() {
       )}
 
       {/* 重點數字 */}
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border md:grid-cols-4 xl:grid-cols-7">
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border md:grid-cols-4 2xl:grid-cols-8">
         <Kpi label="出貨量" value={qty(totals.yard)} delta={change(totals.yard, prevTotals.yard)} />
         {canPrice && (
           <Kpi label="營收" value={money(totals.revenueNtd)} title={moneyTitle} delta={change(totals.revenueNtd, prevTotals.revenueNtd)} />
@@ -335,6 +468,14 @@ export function Dashboard() {
             note={partialCost && profit != null ? `依 ${formatPct(costCoverage)} 出貨量計算（對應營收 ${money(totals.marginRevenueNtd)}）` : undefined}
             title={moneyTitle}
             delta={change(profit, prevProfit)}
+          />
+        )}
+        {canSeeOrders && (
+          <Kpi
+            label="已訂未出"
+            value={qty(open.remaining)}
+            sub={`已排 ${qty(open.scheduled)}／未排 ${qty(open.unscheduled)}`}
+            title="生效中的表1 還沒出完的量（下單量－已出貨；已出完或已結案的列不算）。已排＝已排上表8 但還沒出。目前狀態，不受期間影響。"
           />
         )}
         <Kpi label="可用庫存" value={qty(stock.availableYard)} sub={`預留中 ${qty(stock.reservedYard)}`} />
@@ -370,15 +511,31 @@ export function Dashboard() {
       {/* 前 10 名：圓餅（環狀）＋清單 */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         <RankingPie
-          title={canPrice ? '營收前 10 名產品' : '出貨量前 10 名產品'}
+          title={productByQty ? '銷量前 10 名產品' : '營收前 10 名產品'}
           ranking={productRanking}
-          format={formatRankValue}
-          note={canPrice ? moneyTitle : undefined}
+          format={productByQty ? qty : formatRankValue}
+          note={productByQty ? undefined : moneyTitle}
+          extra={
+            canPrice ? (
+              <select
+                className={`${selectClass} h-8`}
+                value={productRankMetric}
+                onChange={(e) => setProductRankMetric(e.target.value === 'yard' ? 'yard' : 'revenue')}
+                aria-label="產品排名依據"
+              >
+                <option value="revenue">依營收</option>
+                <option value="yard">依銷量</option>
+              </select>
+            ) : undefined
+          }
         />
-        <RankingPie
-          title={canPrice ? '營收前 10 名客戶' : '出貨量前 10 名客戶'}
-          ranking={customerRanking}
+        <CustomerRanking
+          rows={customerRows}
+          canPrice={canPrice}
+          canMargin={canMargin}
+          rankBy={(r) => (canPrice ? r.revenue : r.yard)}
           format={formatRankValue}
+          money={money}
           note={canPrice ? moneyTitle : undefined}
         />
       </div>
@@ -389,12 +546,12 @@ export function Dashboard() {
           <div className="px-3 pt-2.5 pb-1">
             <h3 className="text-sm font-semibold text-ink">表9 異常（期間內客訴）</h3>
           </div>
-          <div className="grid grid-cols-4 gap-3 px-3 pb-3 text-sm">
+          <div className="grid grid-cols-2 gap-3 px-3 pb-3 text-sm">
             <Stat label="件數" value={`${abnormal.count} 件`} />
             <Stat label="異常數量" value={qty(abnormal.abnormalYard)} />
             <Stat label="其中退貨" value={qty(abnormal.returnYard)} />
             <Stat label="扣款金額" value={abnormal.hasDeductionAmount ? formatMoney(fromNtd(abnormal.deductionNtd, currency, rates), currency) : '-'} />
-            <p className="col-span-4 text-xs text-muted-foreground">
+            <p className="col-span-2 text-xs text-muted-foreground">
               異常數量為客訴登記的數量（含退貨、扣款、換貨）；其中退貨只計選了退貨的碼數。另列，不影響營收與毛利。
             </p>
           </div>
@@ -416,20 +573,182 @@ export function Dashboard() {
         toQty={(yard) => (unit === 'Meter' ? yard * YARD_TO_METER : yard)}
         formatMoneyValue={(v) => formatMoney(v, currency)}
         qtyUnit={unit === 'Meter' ? 'M' : 'Y'}
-        stockOf={(key) => {
-          const name = productName(key)
-          return stockTotals(fabricLabels, (l) => l.productId === key || l.productName === name).availableYard
-        }}
+        onOpen={openPanel}
+        stockOf={(key) => stockTotals(fabricLabels, (l) => (l.productId ? l.productId === key : l.productName === key)).availableYard}
         abnormalOf={(key) => {
-          const name = productName(key)
+          // 有分支比分支；舊單沒記分支者以品名比（產品鍵本身是品名，或該分支的品名）
+          const name = productById.get(key)?.productName ?? key
           return abnormalNotices.filter((n) => {
             const d = dayjs(n.noticeDate)
-            return n.kind === '客訴異常' && (n.productId === key || n.productName === name) && !d.isBefore(period.from) && d.isBefore(period.to)
+            const sameProduct = n.productId ? n.productId === key : n.productName === name
+            return (
+              n.kind === '客訴異常' &&
+              sameProduct &&
+              (custSet.size === 0 || custSet.has(n.customerId ?? '')) &&
+              (colorSet.size === 0 || colorSet.has(n.color)) &&
+              !d.isBefore(period.from) &&
+              d.isBefore(period.to)
+            )
           }).length
         }}
       />
       </div>
+      {panelKey && (
+        <ProductPanel
+          title={panelMerged ? `${panelName}（合併 ${siblingCount} 個分支）` : productName(panelKey)}
+          subtitle={
+            panelProduct
+              ? `${categoryLabel(panelProduct.categoryCode)}　產品編號 ${panelProduct.productCode}${panelMerged ? '' : `　產品序號 ${panelProduct.sortNo}`}`
+              : undefined
+          }
+          canMerge={siblingCount > 1}
+          merged={panelMerged}
+          onToggleMerge={(m) => update({ merge: m ? '1' : undefined })}
+          onClose={closePanel}
+          periodText={`${period.from.format('YYYY/MM/DD')}～${period.to.subtract(1, 'day').format('YYYY/MM/DD')}`}
+          lines={allLines.filter((l) => panelMatch(l) && inRange(l, period))}
+          openLines={canSeeOrders ? allOpenLines.filter(panelMatch) : []}
+          production={allProduction.filter(panelMatch)}
+          stock={stockTotals(fabricLabels, panelLabelMatch)}
+          stockByColor={(c) => stockTotals(fabricLabels, (l) => panelLabelMatch(l) && l.color === c).availableYard}
+          stockColors={[...new Set(fabricLabels.filter((l) => l.status === '在庫' && panelLabelMatch(l)).map((l) => l.color))]}
+          canSeeOrders={canSeeOrders}
+          canPrice={canPrice}
+          customerName={customerName}
+          qty={qty}
+          money={money}
+          moneyTitle={moneyTitle}
+          trend={(() => {
+            const m = groupTotals(allLines.filter(panelMatch), (l) => dayjs(l.shipDate).format('YYYY-MM'))
+            const data = months.map((mo) => {
+              const t = m.get(mo.format('YYYY-MM'))
+              return { month: mo.format('YY/MM'), qty: t ? (unit === 'Meter' ? t.yard * YARD_TO_METER : t.yard) : 0, revenue: 0 }
+            })
+            return (
+              <div className="bg-card">
+                <TrendChart
+                  title={`每月出貨量（${unit === 'Meter' ? 'M' : 'Y'}，近 12 個月）`}
+                  data={data}
+                  dataKey="qty"
+                  format={(v) => qty(unit === 'Meter' ? v / YARD_TO_METER : v)}
+                />
+              </div>
+            )
+          })()}
+        />
+      )}
     </section>
+  )
+}
+
+/** 產品分支的顯示名稱：同品名有多個分支時附上序號與幅寬（44 吋、72 吋分得開） */
+function branchLabel(p: Product, all: Product[]): string {
+  const siblings = all.some((o) => o.id !== p.id && o.productName === p.productName)
+  return siblings ? `${p.productName}-${p.sortNo}（${p.width}"）` : p.productName
+}
+
+function categoryLabel(code: string): string {
+  const c = PRODUCT_CATEGORIES.find((x) => x.code === code)
+  return c ? `${c.code}-${c.zh}` : code
+}
+
+interface CustomerRow {
+  name: string
+  yard: number
+  revenue: number
+  profit?: number
+  margin?: number
+  /** 有成本資料的出貨量占比：毛利只算這一部分 */
+  coverage: number
+}
+
+type CustomerMetric = 'revenue' | 'profit' | 'margin'
+
+/**
+ * 客戶排行（決策199 加上客戶別毛利）：可切換依營收／依毛利／依毛利率。
+ * 營收沿用環狀圖；毛利可能為負、毛利率不能加總，改用橫條清單。毛利只算有成本資料的出貨，涵蓋不足時逐列註明。
+ */
+function CustomerRanking(props: {
+  rows: CustomerRow[]
+  canPrice: boolean
+  canMargin: boolean
+  rankBy: (r: CustomerRow) => number
+  format: (v: number) => string
+  money: (ntd: number | undefined) => string
+  note?: string
+}) {
+  const { rows, canPrice, canMargin, rankBy, format, money, note } = props
+  const [metric, setMetric] = useState<CustomerMetric>('revenue')
+  const detail = (r: CustomerRow) =>
+    [
+      `出貨 ${Math.round(r.yard).toLocaleString('zh-TW')} Y`,
+      canPrice ? `營收 ${money(r.revenue)}` : undefined,
+      canMargin ? `毛利 ${money(r.profit)}　毛利率 ${formatPct(r.margin)}` : undefined,
+      canMargin && r.coverage < 0.995 ? `毛利依 ${formatPct(r.coverage)} 出貨量計算` : undefined,
+    ]
+      .filter(Boolean)
+      .join('\n')
+  const control = canMargin ? (
+    <select className={`${selectClass} h-8`} value={metric} onChange={(e) => setMetric(e.target.value as CustomerMetric)} aria-label="客戶排名依據">
+      <option value="revenue">依營收</option>
+      <option value="profit">依毛利</option>
+      <option value="margin">依毛利率</option>
+    </select>
+  ) : undefined
+
+  if (metric === 'revenue' || !canMargin) {
+    const ranking = rows.map((r) => ({ name: r.name, value: rankBy(r), title: detail(r) })).sort((a, b) => b.value - a.value)
+    return (
+      <RankingPie title={canPrice ? '營收前 10 名客戶' : '出貨量前 10 名客戶'} ranking={ranking} format={format} note={note} extra={control} />
+    )
+  }
+  const valueOf = (r: CustomerRow) => (metric === 'profit' ? r.profit : r.margin)
+  const ranked = rows.filter((r) => valueOf(r) != null).sort((a, b) => (valueOf(b) ?? 0) - (valueOf(a) ?? 0))
+  const top = ranked.slice(0, 10)
+  const max = Math.max(...top.map((r) => Math.abs(valueOf(r) ?? 0)), 1e-9)
+  const missing = rows.length - ranked.length
+  const partial = top.some((r) => r.coverage < 0.995)
+  return (
+    <div className="rounded-lg border border-border">
+      <div className="flex items-center justify-between gap-2 px-3 pt-2.5">
+        <h3 className="text-sm font-semibold text-ink" title={note}>
+          {metric === 'profit' ? '毛利前 10 名客戶' : '毛利率前 10 名客戶'}
+          {note && <span className="ml-1 cursor-help text-xs font-normal text-muted-foreground">ⓘ</span>}
+        </h3>
+        {control}
+      </div>
+      <div className="px-3 pt-2 pb-3">
+        {top.length === 0 ? (
+          <p className="py-10 text-center text-sm text-muted-foreground">這段期間沒有可計算毛利的出貨</p>
+        ) : (
+          <ol className="space-y-1.5 text-xs">
+            {top.map((r, i) => {
+              const v = valueOf(r) ?? 0
+              return (
+                <li key={r.name} className="grid grid-cols-[1rem_7rem_1fr_6.5rem] items-center gap-2" title={detail(r)}>
+                  <span className="text-muted-foreground">{i + 1}</span>
+                  <span className="truncate text-ink-body">{r.name}</span>
+                  <span className="h-3 overflow-hidden rounded-sm bg-muted">
+                    <span
+                      className="block h-full rounded-sm"
+                      style={{ width: `${(Math.abs(v) / max) * 100}%`, background: v < 0 ? 'var(--destructive)' : 'var(--viz-1)' }}
+                    />
+                  </span>
+                  <span className="text-right tabular-nums text-ink">
+                    {metric === 'profit' ? money(v) : formatPct(v)}
+                    {r.coverage < 0.995 && <span className="ml-1 text-muted-foreground">*</span>}
+                  </span>
+                </li>
+              )
+            })}
+          </ol>
+        )}
+        <p className="mt-2 text-xs text-muted-foreground">
+          毛利只算有成本資料的出貨（與毛利卡片同一口徑）{partial && '；* 表示該客戶部分出貨缺成本，滑鼠移上去看涵蓋比例'}
+          {missing > 0 && `；另有 ${missing} 個客戶完全沒有成本資料，未列入`}。
+        </p>
+      </div>
+    </div>
   )
 }
 
@@ -534,8 +853,15 @@ function compact(v: number): string {
  * 前 10 名的環狀圖。類別色只有 8 個（固定順序、不循環），故前 8 名各一色，第 9 名以後併成灰色「其他」；
  * 右側清單完整列出前 10 名的數值與比例，第 9、10 名標示在「其他」裡。比例為整數、合計 100%。
  */
-function RankingPie(props: { title: string; ranking: { name: string; value: number }[]; format: (v: number) => string; note?: string }) {
-  const { title, ranking, format, note } = props
+function RankingPie(props: {
+  title: string
+  ranking: { name: string; value: number; title?: string }[]
+  format: (v: number) => string
+  note?: string
+  /** 標題列右側的控制項（如客戶排名依據） */
+  extra?: ReactNode
+}) {
+  const { title, ranking, format, note, extra } = props
   const total = ranking.reduce((s, r) => s + r.value, 0)
   const top = ranking.slice(0, 8)
   const restValue = ranking.slice(8).reduce((s, r) => s + r.value, 0)
@@ -543,11 +869,12 @@ function RankingPie(props: { title: string; ranking: { name: string; value: numb
   const shares = integerShares(slices.map((s) => s.value))
   return (
     <div className="rounded-lg border border-border">
-      <div className="px-3 pt-2.5">
+      <div className="flex items-center justify-between gap-2 px-3 pt-2.5">
         <h3 className="text-sm font-semibold text-ink" title={note}>
           {title}
           {note && <span className="ml-1 cursor-help text-xs font-normal text-muted-foreground">ⓘ</span>}
         </h3>
+        {extra}
       </div>
       <div className="px-3 pb-3">
         {total <= 0 ? (
@@ -570,7 +897,7 @@ function RankingPie(props: { title: string; ranking: { name: string; value: numb
             </div>
             <ol className="space-y-0.5 text-xs">
               {ranking.slice(0, 10).map((r, i) => (
-                <li key={r.name} className="flex items-center gap-2">
+                <li key={r.name} className="flex items-center gap-2" title={r.title}>
                   <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: i < 8 ? SLICE_COLORS[i] : OTHER_COLOR }} />
                   <span className="w-4 text-muted-foreground">{i + 1}</span>
                   <span className="min-w-0 flex-1 truncate text-ink-body">{r.name}</span>
@@ -675,8 +1002,13 @@ function ProductChart(props: {
   toQty: (yard: number) => number
   formatMoneyValue: (v: number) => string
   qtyUnit: string
+  onOpen: (key: string) => void
 }) {
-  const { rows, metric, canPrice, canCost, money, perUnit, qty, moneyTitle, toPerUnit, toMoney, toQty, formatMoneyValue, qtyUnit } = props
+  const { rows, metric, canPrice, canCost, money, perUnit, qty, moneyTitle, toPerUnit, toMoney, toQty, formatMoneyValue, qtyUnit, onOpen } = props
+  const openFromBar = (entry: unknown) => {
+    const row = (entry as { payload?: { row?: ProductRow } } | undefined)?.payload?.row
+    if (row) onOpen(row.key)
+  }
   const valueOf = (r: ProductRow) =>
     metric === 'revenue' ? r.revenue : metric === 'yard' ? r.yard : metric === 'margin' ? (r.margin ?? -Infinity) : (r.cost ?? -Infinity)
   const ranked = rows.filter((r) => Number.isFinite(valueOf(r))).sort((a, b) => valueOf(b) - valueOf(a))
@@ -772,6 +1104,8 @@ function ProductChart(props: {
                   strokeWidth={1}
                   radius={i === COST_PARTS.length - 1 ? [0, 4, 4, 0] : 0}
                   maxBarSize={18}
+                  cursor="pointer"
+                  onClick={openFromBar}
                 />
               ))
             ) : (
@@ -780,17 +1114,18 @@ function ProductChart(props: {
                 fill="var(--viz-1)"
                 radius={[0, 4, 4, 0]}
                 maxBarSize={18}
+                cursor="pointer"
+                onClick={openFromBar}
                 label={{ position: 'right', fontSize: 11, fill: 'var(--foreground, #0b0b0b)', formatter: (v: unknown) => fmt(Number(v)) }}
               />
             )}
           </BarChart>
         </ResponsiveContainer>
       </div>
-      {ranked.length > CHART_TOP && (
-        <p className="px-2 text-xs text-muted-foreground">
-          共 {ranked.length} 項，只列前 {CHART_TOP} 名；其餘 {ranked.length - CHART_TOP} 項請切換到「表格」。
-        </p>
-      )}
+      <p className="px-2 text-xs text-muted-foreground">
+        點長條可開啟該產品的產品檢視。
+        {ranked.length > CHART_TOP && <>共 {ranked.length} 項，只列前 {CHART_TOP} 名；其餘 {ranked.length - CHART_TOP} 項請切換到「表格」。</>}
+      </p>
     </div>
   )
 }
@@ -814,8 +1149,9 @@ function ProductTable(props: {
   qtyUnit: string
   stockOf: (key: string) => number
   abnormalOf: (key: string) => number
+  onOpen: (key: string) => void
 }) {
-  const { lines, productName, canPrice, canCost, money, perUnit, qty, unitLabel, moneyTitle, stockOf, abnormalOf } = props
+  const { lines, productName, canPrice, canCost, money, perUnit, qty, unitLabel, moneyTitle, stockOf, abnormalOf, onOpen } = props
   // 預設圖表檢視：產品一多，表格會把頁面撐得很長（表格檢視則固定高度、內部捲動）
   const [view, setView] = useState<'chart' | 'table'>('chart')
   const metricOptions: { key: ChartMetric; label: string }[] = [
@@ -908,6 +1244,7 @@ function ProductTable(props: {
             toQty={props.toQty}
             formatMoneyValue={props.formatMoneyValue}
             qtyUnit={props.qtyUnit}
+            onOpen={onOpen}
           />
         ) : (
           // 表格固定高度、內部捲動，表頭固定
@@ -929,7 +1266,11 @@ function ProductTable(props: {
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.key} className="border-b border-border/60 last:border-0">
-                    <td className="px-3 py-2 text-ink">{r.name}</td>
+                    <td className="px-3 py-2 text-ink">
+                      <button type="button" className="text-left text-brand-dark underline-offset-2 hover:underline" onClick={() => onOpen(r.key)} title="開啟產品檢視">
+                        {r.name}
+                      </button>
+                    </td>
                     <td className="px-3 py-2 text-right tabular-nums">{qty(r.yard)}</td>
                     {canPrice && (
                       <td className="px-3 py-2 text-right tabular-nums" title={moneyTitle}>
