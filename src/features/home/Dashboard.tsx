@@ -165,6 +165,9 @@ export function Dashboard() {
   const avgCost = totals.costedYard > 0 ? totals.costNtd / totals.costedYard : undefined
   const profit = totals.marginRevenueNtd > 0 ? totals.marginRevenueNtd - totals.marginCostNtd : undefined
   const margin = totals.marginRevenueNtd > 0 && profit != null ? profit / totals.marginRevenueNtd : undefined
+  // 毛利只算追得到成本的出貨：卡片上寫出涵蓋多少出貨量、對應多少營收，免得拿「毛利 ÷ 營收」驗算對不上
+  const costCoverage = totals.yard > 0 ? Math.min(1, totals.costedYard / totals.yard) : undefined
+  const partialCost = costCoverage != null && costCoverage < 0.995
   const prevAvgPrice = prevTotals.pricedYard > 0 ? prevTotals.revenueNtd / prevTotals.pricedYard : undefined
   const prevAvgCost = prevTotals.costedYard > 0 ? prevTotals.costNtd / prevTotals.costedYard : undefined
   const prevProfit = prevTotals.marginRevenueNtd > 0 ? prevTotals.marginRevenueNtd - prevTotals.marginCostNtd : undefined
@@ -329,16 +332,24 @@ export function Dashboard() {
             label="毛利（毛利率）"
             value={`${money(profit)}`}
             sub={`毛利率 ${formatPct(margin)}`}
+            note={partialCost && profit != null ? `依 ${formatPct(costCoverage)} 出貨量計算（對應營收 ${money(totals.marginRevenueNtd)}）` : undefined}
             title={moneyTitle}
             delta={change(profit, prevProfit)}
           />
         )}
         <Kpi label="可用庫存" value={qty(stock.availableYard)} sub={`預留中 ${qty(stock.reservedYard)}`} />
-        <Kpi label="表9 異常率" value={formatPct(abnormalRate)} sub={`異常 ${qty(abnormal.abnormalYard)}`} invert />
+        <Kpi
+          label="表9 異常率"
+          value={formatPct(abnormalRate)}
+          sub={`客訴異常數量 ${qty(abnormal.abnormalYard)}`}
+          title="期間內受理的表9 客訴異常數量 ÷ 期間內出貨量。異常數量不論退貨、扣款或換貨都算；客訴的貨可能是前期出的。"
+          invert
+        />
       </div>
       {canCost && totals.incompleteReceipts.size > 0 && (
         <p className="text-xs text-muted-foreground">
-          有 {totals.incompleteReceipts.size} 批（或未填布卷的出貨）成本資料不完整，未計入平均成本與毛利。
+          有 {totals.incompleteReceipts.size} 批（或未填布卷的出貨）成本資料不完整（缺單價或對不到上游單據），
+          {partialCost && <>約 {formatPct(1 - (costCoverage ?? 0))} 出貨量</>}未計入平均成本與毛利；毛利率只代表有成本資料的出貨。
         </p>
       )}
 
@@ -378,11 +389,14 @@ export function Dashboard() {
           <div className="px-3 pt-2.5 pb-1">
             <h3 className="text-sm font-semibold text-ink">表9 異常（期間內客訴）</h3>
           </div>
-          <div className="grid grid-cols-3 gap-3 px-3 pb-3 text-sm">
+          <div className="grid grid-cols-4 gap-3 px-3 pb-3 text-sm">
             <Stat label="件數" value={`${abnormal.count} 件`} />
-            <Stat label="退貨" value={qty(abnormal.returnYard)} />
+            <Stat label="異常數量" value={qty(abnormal.abnormalYard)} />
+            <Stat label="其中退貨" value={qty(abnormal.returnYard)} />
             <Stat label="扣款金額" value={abnormal.hasDeductionAmount ? formatMoney(fromNtd(abnormal.deductionNtd, currency, rates), currency) : '-'} />
-            <p className="col-span-3 text-xs text-muted-foreground">另列，不影響營收與毛利。</p>
+            <p className="col-span-4 text-xs text-muted-foreground">
+              異常數量為客訴登記的數量（含退貨、扣款、換貨）；其中退貨只計選了退貨的碼數。另列，不影響營收與毛利。
+            </p>
           </div>
         </div>
       </div>
@@ -430,8 +444,8 @@ function change(cur: number | undefined, prev: number | undefined): number | und
   return (cur - prev) / Math.abs(prev)
 }
 
-function Kpi(props: { label: string; value: string; sub?: string; title?: string; delta?: number; invert?: boolean }) {
-  const { label, value, sub, title, delta, invert } = props
+function Kpi(props: { label: string; value: string; sub?: string; note?: string; title?: string; delta?: number; invert?: boolean }) {
+  const { label, value, sub, note, title, delta, invert } = props
   // 成本、異常率上升是壞事：箭頭方向照實際增減，顏色反過來
   const good = delta == null ? undefined : invert ? delta < 0 : delta > 0
   return (
@@ -445,6 +459,7 @@ function Kpi(props: { label: string; value: string; sub?: string; title?: string
           {value}
         </div>
         {sub && <div className="text-xs text-muted-foreground">{sub}</div>}
+        {note && <div className="text-xs text-muted-foreground">{note}</div>}
         {delta != null && (
           <div className={`mt-1 flex items-center gap-0.5 text-xs ${good ? 'text-success' : 'text-destructive'}`}>
             {delta >= 0 ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
