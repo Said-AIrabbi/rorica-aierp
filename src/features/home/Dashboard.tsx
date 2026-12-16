@@ -26,6 +26,8 @@ import { YARD_TO_METER } from '@/lib/units'
 import { PI_CURRENCIES, PRODUCT_CATEGORIES, type PiCurrency, type Product } from '@/types'
 import { MultiSelect, type MultiOption } from './MultiSelect'
 import { ProductPanel } from './ProductPanel'
+import { DocsView } from './DocsView'
+import { FLOW_DOC_LABELS, FLOW_DOCS } from '@/lib/dashboard-docs'
 
 /**
  * 首頁儀表板（決策171）。
@@ -120,6 +122,9 @@ export function Dashboard() {
   const demo = params.get('demo') === '1'
   const panelKey = params.get('pv') ?? ''
   const panelMerged = params.get('merge') === '1'
+  // 營運／單據兩個視角（單據視角 2026/12/16）；預設營運，不寫進網址
+  const view: 'ops' | 'docs' = params.get('view') === 'docs' ? 'docs' : 'ops'
+  const docKeys = params.getAll('doc')
   const update = useCallback(
     (patch: Record<string, string | string[] | undefined>) =>
       setParams(
@@ -138,8 +143,8 @@ export function Dashboard() {
   )
   const setPreset = (v: Preset) => update({ period: v === 'year' ? undefined : v, ...(v === 'custom' ? {} : { from: undefined, to: undefined }) })
   const isDefault =
-    preset === 'year' && customerIds.length === 0 && productKeys.length === 0 && colors.length === 0 && unit === 'Yard' && currency === 'NTD' && !demo
-  const resetAll = () => update({ period: undefined, from: undefined, to: undefined, cust: [], prod: [], color: [], unit: undefined, cur: undefined, demo: undefined })
+    preset === 'year' && customerIds.length === 0 && productKeys.length === 0 && colors.length === 0 && unit === 'Yard' && currency === 'NTD' && !demo && docKeys.length === 0
+  const resetAll = () => update({ period: undefined, from: undefined, to: undefined, cust: [], prod: [], color: [], doc: [], unit: undefined, cur: undefined, demo: undefined })
   const openPanel = (key: string) => update({ pv: key, merge: undefined })
   const closePanel = useCallback(() => update({ pv: undefined, merge: undefined }), [update])
 
@@ -313,7 +318,11 @@ export function Dashboard() {
     ...customerIds.map((v) => ({ key: 'cust', v, text: `客戶：${customerOptions.find((o) => o.value === v)?.label ?? v}` })),
     ...productKeys.map((v) => ({ key: 'prod', v, text: `產品：${productName(v)}` })),
     ...colors.map((v) => ({ key: 'color', v, text: `顏色：${v}` })),
+    ...docKeys.map((v) => ({ key: 'doc', v, text: `單據：${v}` })),
   ]
+  // 單據視角：只列看得到的單據
+  const visibleDocs = FLOW_DOCS.filter((d) => perms.canView(d))
+  const docOptions: MultiOption[] = visibleDocs.map((d) => ({ value: d, label: FLOW_DOC_LABELS[d] }))
   const removeTag = (key: string, v: string) => update({ [key]: params.getAll(key).filter((x) => x !== v) })
 
   // ---- 產品檢視（滑出面板）
@@ -334,6 +343,25 @@ export function Dashboard() {
         <div className="flex items-center gap-2">
           <BarChart3 className="h-5 w-5 text-brand-dark" />
           <h2 className="text-lg font-semibold text-ink">營運儀表板</h2>
+          <div className="flex overflow-hidden rounded-md border border-input text-sm" role="tablist" aria-label="儀表板視角">
+            {(
+              [
+                ['ops', '營運'],
+                ['docs', '單據'],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                role="tab"
+                aria-selected={view === k}
+                onClick={() => update({ view: k === 'docs' ? 'docs' : undefined, pv: undefined, merge: undefined })}
+                className={`px-3 py-1 ${view === k ? 'bg-brand text-white' : 'bg-card text-ink hover:bg-muted'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <span className="text-xs text-muted-foreground">
             {period.from.format('YYYY/MM/DD')}～{period.to.subtract(1, 'day').format('YYYY/MM/DD')}
           </span>
@@ -369,28 +397,33 @@ export function Dashboard() {
             }}
           />
           <MultiSelect label="顏色" allLabel="全部顏色" options={colorOptions} value={colors} onChange={(v) => update({ color: v })} />
-          <select className={selectClass} value={unit} onChange={(e) => update({ unit: e.target.value === 'Meter' ? 'Meter' : undefined })} aria-label="單位">
-            <option value="Yard">碼（Y）</option>
-            <option value="Meter">米（M）</option>
-          </select>
-          {(canPrice || canCost) && (
-            <select
-              className={selectClass}
-              value={currency}
-              onChange={(e) => update({ cur: e.target.value === 'NTD' ? undefined : e.target.value })}
-              aria-label="顯示幣別"
-            >
-              {PI_CURRENCIES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
+          {view === 'docs' && <MultiSelect label="單據" allLabel="全部單據" options={docOptions} value={docKeys} onChange={(v) => update({ doc: v })} />}
+          {view === 'ops' && (
+            <>
+              <select className={selectClass} value={unit} onChange={(e) => update({ unit: e.target.value === 'Meter' ? 'Meter' : undefined })} aria-label="單位">
+                <option value="Yard">碼（Y）</option>
+                <option value="Meter">米（M）</option>
+              </select>
+              {(canPrice || canCost) && (
+                <select
+                  className={selectClass}
+                  value={currency}
+                  onChange={(e) => update({ cur: e.target.value === 'NTD' ? undefined : e.target.value })}
+                  aria-label="顯示幣別"
+                >
+                  {PI_CURRENCIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <label className="flex h-9 items-center gap-1.5 rounded-md border border-input bg-card px-2 text-sm text-ink shadow-xs">
+                <input type="checkbox" checked={demo} onChange={(e) => update({ demo: e.target.checked ? '1' : undefined })} />
+                示範數據
+              </label>
+            </>
           )}
-          <label className="flex h-9 items-center gap-1.5 rounded-md border border-input bg-card px-2 text-sm text-ink shadow-xs">
-            <input type="checkbox" checked={demo} onChange={(e) => update({ demo: e.target.checked ? '1' : undefined })} />
-            示範數據
-          </label>
           {!isDefault && (
             <button
               type="button"
@@ -404,7 +437,7 @@ export function Dashboard() {
           )}
         </div>
       </div>
-      {(selectedTags.length > 0 || (productKeys.length === 1 && !panelKey)) && (
+      {(selectedTags.length > 0 || (productKeys.length === 1 && !panelKey && view === 'ops')) && (
         <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-4 py-2">
           {selectedTags.map((t) => (
             <span key={`${t.key}-${t.v}`} className="flex items-center gap-1 rounded-full border border-border bg-muted/50 py-0.5 pr-1 pl-2.5 text-xs text-ink">
@@ -414,7 +447,7 @@ export function Dashboard() {
               </button>
             </span>
           ))}
-          {productKeys.length === 1 && (
+          {productKeys.length === 1 && view === 'ops' && (
             <button
               type="button"
               className="ml-auto flex items-center gap-1 rounded-md border border-brand px-2 py-1 text-xs font-medium text-brand-dark hover:bg-brand/10"
@@ -427,6 +460,15 @@ export function Dashboard() {
         </div>
       )}
 
+      {view === 'docs' ? (
+        <DocsView
+          period={period}
+          months={months}
+          filter={{ customers: custSet, products: prodSet, colors: colorSet, docs: new Set(docKeys) }}
+          visibleDocs={visibleDocs}
+          customerName={customerName}
+        />
+      ) : (
       <div className="space-y-3 p-4">
       {demo && (
         <div className="flex items-start gap-2 rounded-lg border border-accent-blue/30 bg-accent-blue/10 px-3 py-2 text-sm text-ink-body">
@@ -593,7 +635,8 @@ export function Dashboard() {
         }}
       />
       </div>
-      {panelKey && (
+      )}
+      {view === 'ops' && panelKey && (
         <ProductPanel
           title={panelMerged ? `${panelName}（合併 ${siblingCount} 個分支）` : productName(panelKey)}
           subtitle={
